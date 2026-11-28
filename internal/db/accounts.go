@@ -147,33 +147,56 @@ type AccountState struct {
 
 // UpdateAccount はアカウントの役割とテナントを from から to に変える。役割・テナントが from と違えば（画面を開いた後に
 // 他の操作で変わった）、何もせずに ErrNotFound を返す（権限の判定に使った値のまま変えるため）。
+// 役割が入口をまたいで変わるとき（A・B ⇄ C・D）は、同じトランザクションで顧客の入口のセッションと途中の状態を消す（設計概要 §5.4。SD4）。
 func (d *DB) UpdateAccount(ctx context.Context, id int64, from, to AccountState) error {
-	tag, err := d.Pool.Exec(ctx, `
-		UPDATE accounts SET role = $4, tenant_id = $5, updated_at = now()
-		WHERE id = $1 AND role = $2 AND tenant_id IS NOT DISTINCT FROM $3`,
-		id, from.Role, tenantArg(from.TenantID), to.Role, tenantArg(to.TenantID))
+	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE accounts SET role = $4, tenant_id = $5, updated_at = now()
+			WHERE id = $1 AND role = $2 AND tenant_id IS NOT DISTINCT FROM $3`,
+			id, from.Role, tenantArg(from.TenantID), to.Role, tenantArg(to.TenantID))
+		switch {
+		case err != nil:
+			return err
+		case tag.RowsAffected() == 0:
+			return ErrNotFound
+		case from.Role.TenantScoped() != to.Role.TenantScoped():
+			return dropLogin(ctx, tx, id)
+		}
+		return nil
+	})
 	switch {
-	case pgErrorCode(err) == pgForeignKeyViolation:
+	case errors.Is(err, ErrNotFound) || pgErrorCode(err) == pgForeignKeyViolation:
 		return ErrNotFound
 	case err != nil:
 		return fmt.Errorf("update account: %w", err)
-	case tag.RowsAffected() == 0:
-		return ErrNotFound
 	}
 	return nil
 }
 
 // SetAccountDisabled はアカウントを無効・有効にする。役割・テナントが from と違えば ErrNotFound（UpdateAccount と同じ）。
+// 無効にするときは、同じトランザクションで顧客の入口のセッションと途中の状態を消す（行を消すので、有効に戻しても生き返らない。
+// 設計概要 §5.6。LG6）。
 func (d *DB) SetAccountDisabled(ctx context.Context, id int64, from AccountState, disabled bool) error {
-	tag, err := d.Pool.Exec(ctx, `
-		UPDATE accounts SET disabled = $4, updated_at = now()
-		WHERE id = $1 AND role = $2 AND tenant_id IS NOT DISTINCT FROM $3`,
-		id, from.Role, tenantArg(from.TenantID), disabled)
-	if err != nil {
-		return fmt.Errorf("set account disabled: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE accounts SET disabled = $4, updated_at = now()
+			WHERE id = $1 AND role = $2 AND tenant_id IS NOT DISTINCT FROM $3`,
+			id, from.Role, tenantArg(from.TenantID), disabled)
+		switch {
+		case err != nil:
+			return err
+		case tag.RowsAffected() == 0:
+			return ErrNotFound
+		case disabled:
+			return dropLogin(ctx, tx, id)
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, ErrNotFound):
 		return ErrNotFound
+	case err != nil:
+		return fmt.Errorf("set account disabled: %w", err)
 	}
 	return nil
 }
