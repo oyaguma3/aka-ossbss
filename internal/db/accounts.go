@@ -147,7 +147,8 @@ type AccountState struct {
 
 // UpdateAccount はアカウントの役割とテナントを from から to に変える。役割・テナントが from と違えば（画面を開いた後に
 // 他の操作で変わった）、何もせずに ErrNotFound を返す（権限の判定に使った値のまま変えるため）。
-// 役割が入口をまたいで変わるとき（A・B ⇄ C・D）は、同じトランザクションで顧客の入口のセッションと途中の状態を消す（設計概要 §5.4。SD4）。
+// 役割が入口をまたいで変わるとき（A・B ⇄ C・D）は、同じトランザクションで顧客の入口の資格情報・セッション・途中の状態を消し、
+// 使っていない招待を取り消す（設計概要 §5.4。SD4）。A・B に戻すときは、新しい招待から始める。
 func (d *DB) UpdateAccount(ctx context.Context, id int64, from, to AccountState) error {
 	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
@@ -160,7 +161,10 @@ func (d *DB) UpdateAccount(ctx context.Context, id int64, from, to AccountState)
 		case tag.RowsAffected() == 0:
 			return ErrNotFound
 		case from.Role.TenantScoped() != to.Role.TenantScoped():
-			return dropLogin(ctx, tx, id)
+			if err := dropLogin(ctx, tx, id); err != nil {
+				return err
+			}
+			return dropCredentials(ctx, tx, id)
 		}
 		return nil
 	})

@@ -60,38 +60,45 @@ const maxUserAgent = 255
 // 完全なセッションは 1 人 MaxLoginSessions 個まで、招待のセッションは 1 人 1 個（前のものを消す）。
 // アカウントがなければ ErrNotFound。
 func (d *DB) CreateLoginSession(ctx context.Context, c LoginSessionCreate) (id, dropped int64, err error) {
-	ua := []rune(c.UserAgent)
-	if len(ua) > maxUserAgent {
-		ua = ua[:maxUserAgent]
-	}
 	err = pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
-		// 同じ利用者の同時のログインで数え間違えないよう、アカウントの行を取ってから数える。
-		var one int
-		if err := tx.QueryRow(ctx, "SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", c.AccountID).Scan(&one); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-		keep := MaxLoginSessions - 1
-		if c.Kind == SessionEnroll {
-			keep = 0
-		}
-		tag, err := tx.Exec(ctx, `DELETE FROM login_sessions WHERE id IN (
-			SELECT id FROM login_sessions WHERE account_id = $1 AND kind = $2 ORDER BY last_seen_at DESC, id DESC OFFSET $3)`,
-			c.AccountID, c.Kind, keep)
-		if err != nil {
-			return err
-		}
-		dropped = tag.RowsAffected()
-		return tx.QueryRow(ctx, `INSERT INTO login_sessions
-			(token_hash, account_id, kind, method, created_at, verified_at, last_seen_at, expires_at, remote, user_agent)
-			VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7, $8) RETURNING id`,
-			c.TokenHash, c.AccountID, c.Kind, c.Method, c.Now, c.ExpiresAt, c.Remote, string(ua)).Scan(&id)
+		id, dropped, err = createLoginSession(ctx, tx, c)
+		return err
 	})
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("create login session: %w", err)
 	}
+	return id, dropped, err
+}
+
+// createLoginSession は、トランザクションの中でセッションを作る（CreateLoginSession、招待の使用、ログインの完了が使う）。
+func createLoginSession(ctx context.Context, tx pgx.Tx, c LoginSessionCreate) (id, dropped int64, err error) {
+	ua := []rune(c.UserAgent)
+	if len(ua) > maxUserAgent {
+		ua = ua[:maxUserAgent]
+	}
+	// 同じ利用者の同時のログインで数え間違えないよう、アカウントの行を取ってから数える。
+	var one int
+	if err := tx.QueryRow(ctx, "SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", c.AccountID).Scan(&one); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, ErrNotFound
+		}
+		return 0, 0, err
+	}
+	keep := MaxLoginSessions - 1
+	if c.Kind == SessionEnroll {
+		keep = 0
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM login_sessions WHERE id IN (
+		SELECT id FROM login_sessions WHERE account_id = $1 AND kind = $2 ORDER BY last_seen_at DESC, id DESC OFFSET $3)`,
+		c.AccountID, c.Kind, keep)
+	if err != nil {
+		return 0, 0, err
+	}
+	dropped = tag.RowsAffected()
+	err = tx.QueryRow(ctx, `INSERT INTO login_sessions
+		(token_hash, account_id, kind, method, created_at, verified_at, last_seen_at, expires_at, remote, user_agent)
+		VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7, $8) RETURNING id`,
+		c.TokenHash, c.AccountID, c.Kind, c.Method, c.Now, c.ExpiresAt, c.Remote, string(ua)).Scan(&id)
 	return id, dropped, err
 }
 
@@ -146,6 +153,15 @@ func dropLogin(ctx context.Context, tx pgx.Tx, accountID int64) error {
 		return err
 	}
 	_, err := tx.Exec(ctx, "DELETE FROM login_flows WHERE account_id = $1", accountID)
+	return err
+}
+
+// dropCredentials は、アカウントの資格情報を消し、使っていない招待を取り消す（入口をまたぐ役割の変更。設計概要 §5.4）。
+func dropCredentials(ctx context.Context, tx pgx.Tx, accountID int64) error {
+	if _, err := tx.Exec(ctx, "DELETE FROM account_passwords WHERE account_id = $1", accountID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE invites SET revoked_at = now() WHERE account_id = $1 AND used_at IS NULL AND revoked_at IS NULL", accountID)
 	return err
 }
 
@@ -207,16 +223,38 @@ func (d *DB) TakeLoginFlow(ctx context.Context, tokenHash []byte, kind string, n
 	return f, nil
 }
 
-// SweepLogin は、期限の切れたセッション（絶対の期限が now より前、または最後の操作が idleBefore より前）と、
-// 期限の切れた途中の状態を消し、消した数を返す（定期の処理 login-sweep）。
-func (d *DB) SweepLogin(ctx context.Context, now, idleBefore time.Time) (sessions, flows int64, err error) {
-	tag, err := d.Pool.Exec(ctx, "DELETE FROM login_sessions WHERE expires_at <= $1 OR last_seen_at <= $2", now, idleBefore)
-	if err != nil {
-		return 0, 0, fmt.Errorf("sweep login sessions: %w", err)
+// 試行の記録と、明けた締め出し・期限の切れた招待を残す日数（設計概要 §5.8・§5.9）。
+const loginRecordDays = 30
+
+// LoginSweep は SweepLogin が消した数。
+type LoginSweep struct {
+	Sessions, Flows, Attempts, Locks, Invites int64
+}
+
+// Total は消した行の総数。
+func (s LoginSweep) Total() int64 { return s.Sessions + s.Flows + s.Attempts + s.Locks + s.Invites }
+
+// SweepLogin は、期限の切れたセッション（絶対の期限が now より前、または最後の操作が idleBefore より前）と途中の状態、
+// 30 日より古い試行の記録・明けた締め出し・期限の切れた招待を消し、消した数を返す（定期の処理 login-sweep）。
+func (d *DB) SweepLogin(ctx context.Context, now, idleBefore time.Time) (LoginSweep, error) {
+	var s LoginSweep
+	old := now.AddDate(0, 0, -loginRecordDays)
+	for _, t := range []struct {
+		count *int64
+		sql   string
+		args  []any
+	}{
+		{&s.Sessions, "DELETE FROM login_sessions WHERE expires_at <= $1 OR last_seen_at <= $2", []any{now, idleBefore}},
+		{&s.Flows, "DELETE FROM login_flows WHERE expires_at <= $1", []any{now}},
+		{&s.Attempts, "DELETE FROM login_attempts WHERE time < $1", []any{old}},
+		{&s.Locks, "DELETE FROM login_locks WHERE until < $1", []any{old}},
+		{&s.Invites, "DELETE FROM invites WHERE expires_at < $1", []any{old}},
+	} {
+		tag, err := d.Pool.Exec(ctx, t.sql, t.args...)
+		if err != nil {
+			return s, fmt.Errorf("sweep login: %w", err)
+		}
+		*t.count = tag.RowsAffected()
 	}
-	sessions = tag.RowsAffected()
-	if tag, err = d.Pool.Exec(ctx, "DELETE FROM login_flows WHERE expires_at <= $1", now); err != nil {
-		return sessions, 0, fmt.Errorf("sweep login flows: %w", err)
-	}
-	return sessions, tag.RowsAffected(), nil
+	return s, nil
 }

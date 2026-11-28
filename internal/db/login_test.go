@@ -350,9 +350,9 @@ func TestSweepLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sessions, flows, err := d.SweepLogin(ctx, t0, t0.Add(-time.Hour))
-	if err != nil || sessions != 2 || flows != 1 {
-		t.Errorf("sweep = %d, %d, %v", sessions, flows, err)
+	sw, err := d.SweepLogin(ctx, t0, t0.Add(-time.Hour))
+	if err != nil || sw.Sessions != 2 || sw.Flows != 1 {
+		t.Errorf("sweep = %+v, %v", sw, err)
 	}
 	if _, _, err := d.LoginSessionByToken(ctx, hashOf("alive")); err != nil {
 		t.Errorf("alive: %v", err)
@@ -360,7 +360,7 @@ func TestSweepLogin(t *testing.T) {
 	if _, err := d.TakeLoginFlow(ctx, hashOf("kept"), FlowTOTP, t0); err != nil {
 		t.Errorf("kept: %v", err)
 	}
-	if sessions, flows, err = d.SweepLogin(ctx, t0, t0.Add(-time.Hour)); err != nil || sessions != 0 || flows != 0 {
-		t.Errorf("second sweep = %d, %d, %v", sessions, flows, err)
+	if sw, err = d.SweepLogin(ctx, t0, t0.Add(-time.Hour)); err != nil || sw.Total() != 0 {
+		t.Errorf("second sweep = %+v, %v", sw, err)
 	}
 }

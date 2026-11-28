@@ -265,14 +265,15 @@ func newScheduler(cfg config.Config, log *slog.Logger, d *db.DB, jobs *bulk.Runn
 			return fmt.Sprintf("確定しないジョブを %d 件取り消しました。", n), err
 		}},
 		{Name: "audit-files", Every: time.Hour, Run: func(context.Context) (string, error) { return "", files.Maintain(time.Now()) }},
-		// 期限の切れた顧客の入口のセッションと途中の状態を消す（設計概要 §5.9）。顧客の入口を開いていなければ、消すものはない。
+		// 期限の切れた顧客の入口のセッションと途中の状態、古い試行の記録を消す（設計概要 §5.9）。顧客の入口を開いていなければ、消すものはない。
 		{Name: "login-sweep", Every: time.Hour, Run: func(ctx context.Context) (string, error) {
 			now := time.Now()
-			sessions, flows, err := d.SweepLogin(ctx, now, now.Add(-cmp.Or(cfg.LoginSessionIdle, time.Hour)))
-			if sessions+flows == 0 {
+			s, err := d.SweepLogin(ctx, now, now.Add(-cmp.Or(cfg.LoginSessionIdle, time.Hour)))
+			if s.Total() == 0 {
 				return "", err
 			}
-			return fmt.Sprintf("期限の切れたセッションを %d 件、途中の状態を %d 件消しました。", sessions, flows), err
+			return fmt.Sprintf("消した行: 期限の切れたセッション %d、途中の状態 %d、30 日より古い試行の記録 %d・締め出し %d・招待 %d。",
+				s.Sessions, s.Flows, s.Attempts, s.Locks, s.Invites), err
 		}},
 	}})
 }
