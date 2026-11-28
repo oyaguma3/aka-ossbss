@@ -25,6 +25,12 @@ services:
       OSSBSS_ACCESS_TEAM_DOMAIN: ${OSSBSS_ACCESS_TEAM_DOMAIN:?.env に OSSBSS_ACCESS_TEAM_DOMAIN を設定してください}
       OSSBSS_ACCESS_AUD: ${OSSBSS_ACCESS_AUD:?.env に OSSBSS_ACCESS_AUD を設定してください}
       OSSBSS_INITIAL_ADMIN_EMAIL: ${OSSBSS_INITIAL_ADMIN_EMAIL:?.env に OSSBSS_INITIAL_ADMIN_EMAIL を設定してください}
+      # 顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口。設計概要 §5.2）。OSSBSS_LOGIN_ORIGIN が空なら開かず、
+      # テナントの利用者も上の入口（:8446）から Cloudflare Access で入る。設定すると :8447 で待ち受け、:8446 はテナントの利用者を断る。
+      OSSBSS_LOGIN_ORIGIN: ${OSSBSS_LOGIN_ORIGIN:-}
+      OSSBSS_LOGIN_ADDR: ":8447"
+      OSSBSS_LOGIN_SESSION_IDLE: ${OSSBSS_LOGIN_SESSION_IDLE:-1h}
+      OSSBSS_LOGIN_SESSION_MAX: ${OSSBSS_LOGIN_SESSION_MAX:-12h}
       # aka-provisioner（API 2.0.0）への接続。URL を空にすると同一ホストの共有ネットワークの名前を使う。
       OSSBSS_PROVISIONER_URL: ${OSSBSS_PROVISIONER_URL:-https://aka-provisioner:9446/admin/v2}
       OSSBSS_PROVISIONER_CLIENT_CERT: /certs/provisioner-client.pem
@@ -68,6 +74,7 @@ services:
   cloudflared:
     # Cloudflare Tunnel のコネクター。外向きに Cloudflare へ接続し、公開ホスト名への要求を
     # aka-ossbss（http://aka-ossbss:8446。Tunnel の公開ホスト名の向け先に書く）に届ける。ホストの受信のポートは開けない。
+    # 顧客の入口を開くときは、顧客用の公開ホスト名（Access のアプリを付けない）の向け先を http://aka-ossbss:8447 にする。
     image: cloudflare/cloudflared:2026.10.3
     restart: unless-stopped
     depends_on:

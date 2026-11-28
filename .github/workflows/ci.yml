@@ -112,6 +112,9 @@ jobs:
           jq -e '.services["aka-ossbss"].environment.OSSBSS_RECONCILE_MAX_FIXES == "1000"' config.json
           # 利用の集計の取り込みの時刻。
           jq -e '.services["aka-ossbss"].environment.OSSBSS_USAGE_IMPORT_AT == "03:00"' config.json
+          # 顧客の入口は、origin を設定しなければ開かない（待ち受けのポートは固定）。
+          jq -e '.services["aka-ossbss"].environment.OSSBSS_LOGIN_ORIGIN == ""' config.json
+          jq -e '.services["aka-ossbss"].environment.OSSBSS_LOGIN_ADDR == ":8447"' config.json
           # 監査ログのファイルのディレクトリをマウントする。
           jq -e '.services["aka-ossbss"].volumes[] | select(.target == "/data/audit") | .source | endswith("/audit")' config.json
           jq -e '.services["aka-ossbss"].environment.OSSBSS_PROVISIONER_URL | endswith("/admin/v2")' config.json
@@ -178,6 +181,31 @@ jobs:
           # テナントの番号は写しの後のものと重ならないよう先へ進む
           test "$(q "SELECT last_value FROM tenants_id_seq")" -ge 10001
           docker compose exec -T aka-ossbss /aka-ossbss healthcheck
+      - name: 顧客の入口（設計概要 §5.2）
+        # OSSBSS_LOGIN_ORIGIN を設定すると 2 つ目の待ち受け（:8447）が開く。イメージに curl がないので、
+        # 同じネットワークの postgres のコンテナの bash から HTTP を送って確かめる。
+        run: |
+          sed -i -e 's|^OSSBSS_LOGIN_ORIGIN=.*|OSSBSS_LOGIN_ORIGIN=https://portal.example.com|' .env
+          docker compose up -d --wait --wait-timeout 180 aka-ossbss postgres
+          docker compose logs aka-ossbss > login.log
+          grep -q '"msg":"customer entrance","origin":"https://portal.example.com","addr":":8447"' login.log
+          # http <ポート> <Host> <パス> は、応答の全体（ステータスの行、ヘッダー、本文）を出す
+          http() {
+            docker compose exec -T postgres bash -c 'exec 3<>"/dev/tcp/aka-ossbss/$0" && printf "GET %s HTTP/1.0\r\nHost: %s\r\n\r\n" "$2" "$1" >&3 && cat <&3' "$1" "$2" "$3"
+          }
+          http 8447 portal.example.com /login > out.txt
+          grep -q '^HTTP/1.0 200' out.txt
+          grep -q 'action="/login"' out.txt
+          # ログインしていなければログインの画面へ送る。ほかのホスト名では開かない。/healthz は両方の待ち受けで応える
+          http 8447 portal.example.com /subscribers | grep -q '^Location: /login?next=%2Fsubscribers'
+          http 8447 other.example.com /login | grep -q '^HTTP/1.0 421'
+          http 8447 127.0.0.1 /healthz | grep -q '^HTTP/1.0 200'
+          # 運用の入口は今までどおり（JWT がなければ 401）で、ログインの口はない
+          http 8446 ossbss.example.com / | grep -q '^HTTP/1.0 401'
+          http 8446 ossbss.example.com /login | grep -q '^HTTP/1.0 401'
+          docker compose exec -T aka-ossbss /aka-ossbss healthcheck
+          # ホストにポートを公開しない
+          test -z "$(docker compose ps --format '{{.Publishers}}' | grep -v '^\[\]$' | grep -E '0\.0\.0\.0|127\.0\.0\.1' || true)"
       - name: compose のログ（失敗時）
         if: failure()
         run: docker compose logs --no-color || true
