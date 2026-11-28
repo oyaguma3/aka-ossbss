@@ -31,6 +31,10 @@ services:
       OSSBSS_LOGIN_ADDR: ":8447"
       OSSBSS_LOGIN_SESSION_IDLE: ${OSSBSS_LOGIN_SESSION_IDLE:-1h}
       OSSBSS_LOGIN_SESSION_MAX: ${OSSBSS_LOGIN_SESSION_MAX:-12h}
+      # 認証アプリ（確認コード）に出る名前と、パスワードのハッシュ（argon2id）の値。値は、起動のログの password hash の
+      # duration_ms が 300〜500 になるよう合わせる（設計概要 §5.3）。
+      OSSBSS_LOGIN_DISPLAY_NAME: ${OSSBSS_LOGIN_DISPLAY_NAME:-aka-ossbss}
+      OSSBSS_LOGIN_ARGON2: ${OSSBSS_LOGIN_ARGON2:-m=65536,t=3,p=4}
       # aka-provisioner（API 2.0.0）への接続。URL を空にすると同一ホストの共有ネットワークの名前を使う。
       OSSBSS_PROVISIONER_URL: ${OSSBSS_PROVISIONER_URL:-https://aka-provisioner:9446/admin/v2}
       OSSBSS_PROVISIONER_CLIENT_CERT: /certs/provisioner-client.pem
@@ -43,7 +47,7 @@ services:
       OSSBSS_RADSEC_RENEW_AT: ${OSSBSS_RADSEC_RENEW_AT:-05:00}
       # 監査ログの日ごとのファイル（JSONL。設計概要 §14）。監視用の PC が取りに行く。
       OSSBSS_AUDIT_DIR: /data/audit
-      # 一括投入の待ちのファイルを暗号化する KEK（設計概要 §10.1）。ファイルがなければ起動しない。
+      # 一括投入の待ちのファイルと、利用者の確認コードの秘密の値を暗号化する KEK（設計概要 §10.1・§5.9）。ファイルがなければ起動しない。
       OSSBSS_KEK_FILE: /run/secrets/kek
       OSSBSS_BULK_CONCURRENCY: ${OSSBSS_BULK_CONCURRENCY:-5}
       # 毎日の突き合わせの時刻（日本時間）と、自動で直す数の上限（超えたら保留にする。設計概要 §9）。

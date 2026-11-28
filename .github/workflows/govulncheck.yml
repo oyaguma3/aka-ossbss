@@ -29,3 +29,7 @@ jobs:
           go-version-file: go.mod
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      - name: govulncheck（ブラウザーの通しの試験のモジュール）
+        # e2e/ は別のモジュールで、試験のコードだけなので -test を付ける。
+        working-directory: e2e
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -test ./...

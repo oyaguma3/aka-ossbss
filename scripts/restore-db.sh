@@ -27,4 +27,9 @@ docker compose exec -T postgres psql -U ossbss -d postgres -v ON_ERROR_STOP=1 -c
 docker compose exec -T postgres pg_restore -U ossbss -d ossbss --exit-on-error < "$in"
 # テナントの番号は認証の刻印の値で、エッジと aka-radius に残っている。写しの後に作ったテナントと同じ番号を使わないよう、採番を先へ進める（設計概要の G11）。
 docker compose exec -T postgres psql -U ossbss -d ossbss -v ON_ERROR_STOP=1 -At -c "SELECT 'restore-db: 次のテナントの番号: ' || setval('tenants_id_seq', GREATEST((SELECT COALESCE(MAX(id), 0) FROM tenants), (SELECT last_value FROM tenants_id_seq)) + 10000) + 1"
+# 写しの時点のログインのセッションと途中の状態が生き返らないよう、空にする（設計概要 §5.9。古い写しには表がない）。
+docker compose exec -T postgres psql -U ossbss -d ossbss -v ON_ERROR_STOP=1 -q -c "DO \$\$ BEGIN
+  IF to_regclass('login_sessions') IS NOT NULL THEN DELETE FROM login_sessions; END IF;
+  IF to_regclass('login_flows') IS NOT NULL THEN DELETE FROM login_flows; END IF;
+END \$\$"
 echo "restore-db: 戻した。docker compose up -d で起動する（運用ガイド 11 章の「戻した後」）"

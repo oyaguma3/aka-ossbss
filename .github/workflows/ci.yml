@@ -64,6 +64,79 @@ jobs:
             exit 1
           fi
 
+  e2e:
+    name: ブラウザーの通し（顧客の入口のログイン）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.6
+        env:
+          POSTGRES_DB: ossbss
+          POSTGRES_USER: ossbss
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ossbss -d ossbss"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 画面の CSS
+        run: sh scripts/build-css.sh
+      - name: aka-ossbss の起動（運用の入口は開発用の設定、顧客の入口は http://localhost）
+        # aka-provisioner は立てない（ログインの流れは使わない）。証明書は形だけ。
+        run: |
+          go build -o "$RUNNER_TEMP/aka-ossbss" ./cmd/aka-ossbss
+          cd "$RUNNER_TEMP"
+          mkdir audit
+          ./aka-ossbss gen-kek -out kek
+          ./aka-ossbss gen-client-cert -name ossbss-e2e > client.pem
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=aka-provisioner \
+            -keyout server.key -out server.pem 2>/dev/null
+          OSSBSS_ADDR=127.0.0.1:18446 OSSBSS_DB_ADDR=127.0.0.1:5432 OSSBSS_DB_PASSWORD=ci-password \
+            OSSBSS_INITIAL_ADMIN_EMAIL=admin@example.com OSSBSS_DEV_USER_EMAIL=admin@example.com \
+            OSSBSS_PROVISIONER_URL=https://127.0.0.1:1/admin/v2 OSSBSS_PROVISIONER_TIMEOUT=1s \
+            OSSBSS_PROVISIONER_CLIENT_CERT=client.pem OSSBSS_PROVISIONER_SERVER_CERT=server.pem \
+            OSSBSS_AUDIT_DIR=./audit OSSBSS_KEK_FILE=./kek \
+            OSSBSS_LOGIN_ORIGIN=http://localhost:18447 OSSBSS_LOGIN_ADDR=127.0.0.1:18447 \
+            nohup ./aka-ossbss serve > server.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -fsS -o /dev/null http://127.0.0.1:18446/healthz && break
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:18446/healthz
+          curl -fsS -o /dev/null http://127.0.0.1:18447/healthz
+          grep -q '"msg":"password hash"' server.log
+      - name: 通し（招待 → 登録 → ログイン → ログアウト → 招待のやり直し → 締め出し）
+        working-directory: e2e
+        env:
+          E2E_OPS_URL: http://127.0.0.1:18446
+          E2E_LOGIN_URL: http://localhost:18447
+          E2E_CHROME_NO_SANDBOX: "1"
+        run: |
+          set -o pipefail
+          go vet ./...
+          go test -count=1 -v ./... | tee e2e.log
+          # 相手の URL がなければ試験はスキップされ、成功してしまうので、別に確かめる。
+          ! grep -q -- '--- SKIP' e2e.log
+      - name: パスワードと確認コードがログと監査ログに出ていないこと
+        run: |
+          cd "$RUNNER_TEMP"
+          if grep -r -q -e 'kumo-tsuki' -e 'wrong password' server.log audit; then
+            echo "パスワードがログか監査ログに出ています"
+            exit 1
+          fi
+          grep -q '"event_id":"LOGIN_LOCKED"' server.log
+      - name: サーバーのログ（失敗時）
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log" || true
+
   docker:
     name: イメージと compose の設定
     runs-on: ubuntu-latest
@@ -94,7 +167,11 @@ jobs:
           jq -e '.services | keys == ["aka-ossbss", "cloudflared", "postgres"]' config.json
           # ホストにポートを公開しない（要求は cloudflared から届く）。開発用の設定は compose には書かない。
           jq -e '[.services[].ports // [] | .[]] | length == 0' config.json
-          ! grep -q 'OSSBSS_DEV_USER_EMAIL' config.json
+          # 「! grep」は、行の途中にあると失敗しても止まらない（bash -e は ! を付けたコマンドの失敗を見ない）ので、if で確かめる。
+          if grep -q 'OSSBSS_DEV_USER_EMAIL' config.json; then
+            echo "compose の設定に開発用の設定（OSSBSS_DEV_USER_EMAIL）があります"
+            exit 1
+          fi
           # Tunnel のトークンは環境変数でなくファイルで渡す。
           jq -e '.services.cloudflared.command | index("--token-file") != null' config.json
           jq -e '.services.cloudflared.volumes[] | select(.target == "/etc/cloudflared/token")
@@ -102,7 +179,10 @@ jobs:
           # ファイルがなければ起動しない（create_host_path: false）。config の出力は compose の版によって既定の値を省くので
           # （省く値が true の版と false の版がある）、compose.yaml そのものを確かめる。
           grep -q 'create_host_path: false' compose.yaml
-          ! grep -qi 'TUNNEL_TOKEN' config.json
+          if grep -qi 'TUNNEL_TOKEN' config.json; then
+            echo "compose の設定に Tunnel のトークンの環境変数があります"
+            exit 1
+          fi
           # 一括投入の KEK は secrets で渡す（環境変数に値を書かない）。
           jq -e '.services["aka-ossbss"].secrets[] | select(.source == "kek") | .target | endswith("kek")' config.json
           jq -e '.secrets.kek.file | endswith("/secrets/kek")' config.json
@@ -169,6 +249,10 @@ jobs:
         run: |
           q() { docker compose exec -T postgres psql -U ossbss -d ossbss -At -c "$1"; }
           q "INSERT INTO tenants (name) VALUES ('before') RETURNING id"
+          # 写しの時点のログインのセッションは、戻すと消える（生き返らない。設計概要 §5.9）
+          q "INSERT INTO login_sessions (token_hash, account_id, kind, method, created_at, verified_at, last_seen_at, expires_at)
+             SELECT sha256('ci'), id, 'full', 'passkey', now(), now(), now(), now() + interval '12 hours' FROM accounts LIMIT 1"
+          test "$(q "SELECT count(*) FROM login_sessions")" = 1
           scripts/backup-db.sh backups/ossbss.dump
           test "$(stat -c %a backups/ossbss.dump)" = 600
           # 写しの後の変更は、戻すと消える（行も、写しの後に増えた表も）
@@ -177,6 +261,7 @@ jobs:
           scripts/restore-db.sh backups/ossbss.dump
           docker compose up -d --wait --wait-timeout 180 aka-ossbss postgres
           test "$(q "SELECT string_agg(name, ',') FROM tenants")" = before
+          test "$(q "SELECT count(*) FROM login_sessions")" = 0
           test "$(q "SELECT to_regclass('after_backup') IS NULL")" = t
           # テナントの番号は写しの後のものと重ならないよう先へ進む
           test "$(q "SELECT last_value FROM tenants_id_seq")" -ge 10001
