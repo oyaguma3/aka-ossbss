@@ -73,6 +73,8 @@ DB のバックアップと戻しは `scripts/backup-db.sh`・`scripts/restore-d
 | `OSSBSS_DB_PASSWORD` | PostgreSQL のパスワード | （必須） |
 | `OSSBSS_ACCESS_TEAM_DOMAIN`・`OSSBSS_ACCESS_AUD` | Cloudflare Access のチームのドメインと、アプリの AUD タグ（カンマ区切りで複数） | （必須） |
 | `OSSBSS_INITIAL_ADMIN_EMAIL` | 最初のシステム管理者のメールアドレス | （必須） |
+| `OSSBSS_LOGIN_ORIGIN` | 顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口）の、外から見える origin（`https://<顧客用のホスト名>`）。空なら顧客の入口を開かない。パスキーの結び付き先になるので、利用者がパスキーを登録した後は変えない（作っている途中。下の注） | （空） |
+| `OSSBSS_LOGIN_SESSION_IDLE`・`OSSBSS_LOGIN_SESSION_MAX` | 顧客の入口のセッションの、無操作の期限（1 分〜24 時間）と絶対の期限（5 分〜168 時間） | `1h`・`12h` |
 | `OSSBSS_PROVISIONER_URL` | aka-provisioner のベース URL | `https://aka-provisioner:9446/admin/v2` |
 | `OSSBSS_PROVISIONER_CLIENT_KEY` | クライアント証明書の秘密鍵を別のファイルにしたときの、コンテナの中のパス（`/certs/…`） | （空） |
 | `OSSBSS_PROVISIONER_TIMEOUT` | aka-provisioner の 1 回の呼び出しの上限時間 | `15s` |
@@ -87,7 +89,9 @@ DB のバックアップと戻しは `scripts/backup-db.sh`・`scripts/restore-d
 | `OSSBSS_VERSION` | 画面とログに出す版（ビルドのときに渡す） | `dev` |
 | `TZ` | コンテナのタイムゾーン（画面の日時の表示） | `Asia/Tokyo` |
 
-compose が固定で渡す項目: `OSSBSS_ADDR`（`:8446`）、`OSSBSS_DB_ADDR`（`postgres:5432`）、`OSSBSS_DB_NAME`・`OSSBSS_DB_USER`（`ossbss`）、`OSSBSS_PROVISIONER_CLIENT_CERT`（`/certs/provisioner-client.pem`）、`OSSBSS_PROVISIONER_SERVER_CERT`（`/certs/provisioner-server.pem`）、`OSSBSS_AUDIT_DIR`（`/data/audit`）、`OSSBSS_KEK_FILE`（`/run/secrets/kek`）。Tunnel のトークンは環境変数でなく `secrets/tunnel-token` です。
+compose が固定で渡す項目: `OSSBSS_ADDR`（`:8446`）、`OSSBSS_LOGIN_ADDR`（`:8447`。顧客の入口を開くときだけ待ち受ける）、`OSSBSS_DB_ADDR`（`postgres:5432`）、`OSSBSS_DB_NAME`・`OSSBSS_DB_USER`（`ossbss`）、`OSSBSS_PROVISIONER_CLIENT_CERT`（`/certs/provisioner-client.pem`）、`OSSBSS_PROVISIONER_SERVER_CERT`（`/certs/provisioner-server.pem`）、`OSSBSS_AUDIT_DIR`（`/data/audit`）、`OSSBSS_KEK_FILE`（`/run/secrets/kek`）。Tunnel のトークンは環境変数でなく `secrets/tunnel-token` です。
+
+**顧客の入口（作っている途中）**: v1.1.0 に向けて、テナントの利用者（テナントユーザー・テナント管理者）のログインを aka-ossbss に内蔵し、Cloudflare Access は運用担当とシステム管理者だけが使う形に改めています（設計概要 §5.2〜§5.10）。今あるのは 2 つの入口・セッションの確かめ・ログインの画面の骨組み・ログアウトまでで、資格情報（パスワード＋確認コード、パスキー）と招待がまだないので、顧客の入口からはだれもログインできません。本番では、そろうまで `OSSBSS_LOGIN_ORIGIN` を設定しないでください（設定すると、テナントの利用者は運用の入口からも入れなくなります）。
 
 ## ドキュメント
 
@@ -146,6 +150,8 @@ aka-provisioner との契約テストは、`OSSBSS_TEST_PROVISIONER_URL`（と `
 依存と標準ライブラリの既知の脆弱性は、`.github/workflows/govulncheck.yml` が push と pull request のたびと、毎週月曜に govulncheck で調べます。
 
 `http://127.0.0.1:8446/` を開きます（PoC のスキーマの DB では起動しません。新しい DB で始めます）。最初のシステム管理者（`OSSBSS_INITIAL_ADMIN_EMAIL`）は起動時に作られます。役割ごとの表示は、DB でこの利用者のアカウントの役割とテナントを付け替えて確かめます（起動し直すと、最初のシステム管理者はシステム管理者に戻ります）。
+
+顧客の入口を手元で確かめるときは、上の環境変数に `OSSBSS_LOGIN_ORIGIN=http://localhost:8447 OSSBSS_LOGIN_ADDR=127.0.0.1:8447` を足し、`http://localhost:8447/` を開きます（`http://localhost` の origin は、ループバックで待ち受けるときだけ使えます。`127.0.0.1` では開けません）。運用の入口（`http://127.0.0.1:8446/`）は開発用の設定のまま動きます。
 
 compose（`compose.yaml`）は本番の構成です（運用ガイド）。開発用の設定は compose では使えません。
 
