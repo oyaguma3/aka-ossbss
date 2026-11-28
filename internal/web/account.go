@@ -47,6 +47,9 @@ type accountsData struct {
 	Form    accountForm
 	Message string
 	Error   string
+	// Login は、顧客の入口を開いているか（テナントの利用者には招待を出す）。InviteLink は作った直後の招待のリンク（1 度だけ出す）。
+	Login      bool
+	InviteLink string
 }
 
 // accountFilter は利用者と絞り込みから、DB のアカウントの絞り込みを作る。
@@ -102,6 +105,7 @@ func (h *Handler) accounts(w http.ResponseWriter, r *http.Request) {
 
 // renderAccounts は一覧の画面（htmx では一覧と作成のフォームの部分だけ）を返す。
 func (h *Handler) renderAccounts(w http.ResponseWriter, r *http.Request, status int, d accountsData) {
+	d.Login = h.login != nil
 	h.renderPart(w, r, status, "accounts", "accounts-section", "アカウント", d)
 }
 
@@ -159,7 +163,7 @@ func (h *Handler) accountCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := dbContext(r)
-	_, err := h.db.CreateAccount(ctx, f.Email, role, tenant, u.Email)
+	id, err := h.db.CreateAccount(ctx, f.Email, role, tenant, u.Email)
 	cancel()
 	switch {
 	case errors.Is(err, db.ErrConflict):
@@ -178,6 +182,19 @@ func (h *Handler) accountCreate(w http.ResponseWriter, r *http.Request) {
 	status, loadMsg := h.loadAccounts(r, &d)
 	d.Error = loadMsg
 	d.Message = "アカウント " + f.Email + " を作成しました。Cloudflare Access のポリシーにも、このメールアドレス（またはドメイン）を加えてください。"
+	// 顧客の入口を開いているときは、テナントの利用者には招待を出す（Access は使わない。設計概要 §5.4）。
+	if acc := (db.Account{ID: id, Email: f.Email, Role: role, TenantID: tenant}); h.canInvite(acc) {
+		link, _, err := h.issueInvite(r, acc)
+		if err != nil {
+			h.log.ErrorContext(r.Context(), "cannot issue an invite for a new account", "email", f.Email, "error", err)
+			d.Message = "アカウント " + f.Email + " を作成しました。"
+			d.Error = "招待のリンクを作れませんでした。アカウントの詳細で「招待をやり直す」を押してください。"
+		} else {
+			h.record(r, auditInviteCreate, f.Email, tenant, nil)
+			d.Message = "アカウント " + f.Email + " を作成しました。下の招待のリンクを、本人に渡してください。"
+			d.InviteLink = link
+		}
+	}
 	h.renderAccounts(w, r, status, d)
 }
 
@@ -196,6 +213,9 @@ type accountData struct {
 	Errors       fieldErrors
 	Message      string
 	Error        string
+	// CanInvite は「招待をやり直す」を出すか。InviteLink は出した直後の招待のリンク（1 度だけ出す）。
+	CanInvite  bool
+	InviteLink string
 }
 
 // pathAccountID は URL のアカウントの ID を返す。形式が違えば 404 を返して false。
@@ -250,7 +270,7 @@ func (h *Handler) renderAccount(w http.ResponseWriter, r *http.Request, id int64
 		return
 	}
 	d := accountData{Account: a, Admin: userFrom(r.Context()).Role == authz.SystemAdmin, Fixed: h.fixedReason(r, a), Roles: authz.Roles,
-		Role: string(a.Role), Tenant: strconv.FormatInt(a.TenantID, 10), Errors: fieldErrors{}}
+		Role: string(a.Role), Tenant: strconv.FormatInt(a.TenantID, 10), Errors: fieldErrors{}, CanInvite: h.canInvite(a)}
 	if a.TenantID == authz.NoTenant {
 		d.Tenant = filterNone
 	}

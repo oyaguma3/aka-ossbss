@@ -2,6 +2,8 @@ package config
 
 import (
 	"log/slog"
+
+	"github.com/oyaguma3/aka-ossbss/internal/login"
 	"slices"
 	"strings"
 	"testing"
@@ -228,16 +230,23 @@ func TestLoadLogin(t *testing.T) {
 			c.LoginSessionIdle != time.Hour || c.LoginSessionMax != 12*time.Hour {
 			t.Errorf("login = %q %q %v %v", c.LoginOrigin, c.LoginAddr, c.LoginSessionIdle, c.LoginSessionMax)
 		}
+		if c.LoginDisplayName != "aka-ossbss" || c.LoginArgon2 != login.DefaultParams {
+			t.Errorf("display name = %q, argon2 = %v", c.LoginDisplayName, c.LoginArgon2)
+		}
 	})
 	t.Run("values", func(t *testing.T) {
 		setAccess(t)
 		for k, v := range map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com:8443", "OSSBSS_LOGIN_ADDR": "0.0.0.0:9000",
-			"OSSBSS_LOGIN_SESSION_IDLE": "15m", "OSSBSS_LOGIN_SESSION_MAX": "8h"} {
+			"OSSBSS_LOGIN_SESSION_IDLE": "15m", "OSSBSS_LOGIN_SESSION_MAX": "8h",
+			"OSSBSS_LOGIN_DISPLAY_NAME": " 検証の入口 ", "OSSBSS_LOGIN_ARGON2": "m=19456,t=2,p=1"} {
 			t.Setenv(k, v)
 		}
 		c, err := Load()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if c.LoginDisplayName != "検証の入口" || c.LoginArgon2 != (login.Params{Memory: 19456, Time: 2, Threads: 1}) {
+			t.Errorf("display name = %q, argon2 = %v", c.LoginDisplayName, c.LoginArgon2)
 		}
 		if c.LoginOrigin != "https://portal.example.com:8443" || c.LoginAddr != "0.0.0.0:9000" ||
 			c.LoginSessionIdle != 15*time.Minute || c.LoginSessionMax != 8*time.Hour {
@@ -271,18 +280,21 @@ func TestLoadLogin(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		"http":            {map[string]string{"OSSBSS_LOGIN_ORIGIN": "http://portal.example.com"}, "OSSBSS_LOGIN_ORIGIN"},
-		"ip address":      {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://203.0.113.10"}, "OSSBSS_LOGIN_ORIGIN"},
-		"single label":    {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal"}, "OSSBSS_LOGIN_ORIGIN"},
-		"path":            {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com/login"}, "scheme and host only"},
-		"query":           {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com?x=1"}, "scheme and host only"},
-		"userinfo":        {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://u@portal.example.com"}, "scheme and host only"},
-		"no scheme":       {map[string]string{"OSSBSS_LOGIN_ORIGIN": "portal.example.com"}, "OSSBSS_LOGIN_ORIGIN"},
-		"same port":       {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ADDR": ":8446"}, "different port"},
-		"bad addr":        {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ADDR": "8447"}, "OSSBSS_LOGIN_ADDR"},
-		"idle too short":  {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_IDLE": "10s"}, "OSSBSS_LOGIN_SESSION_IDLE"},
-		"max too long":    {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_MAX": "1000h"}, "OSSBSS_LOGIN_SESSION_MAX"},
-		"idle beyond max": {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_IDLE": "2h", "OSSBSS_LOGIN_SESSION_MAX": "1h"}, "must not be longer"},
+		"http":                      {map[string]string{"OSSBSS_LOGIN_ORIGIN": "http://portal.example.com"}, "OSSBSS_LOGIN_ORIGIN"},
+		"ip address":                {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://203.0.113.10"}, "OSSBSS_LOGIN_ORIGIN"},
+		"single label":              {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal"}, "OSSBSS_LOGIN_ORIGIN"},
+		"path":                      {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com/login"}, "scheme and host only"},
+		"query":                     {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com?x=1"}, "scheme and host only"},
+		"userinfo":                  {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://u@portal.example.com"}, "scheme and host only"},
+		"no scheme":                 {map[string]string{"OSSBSS_LOGIN_ORIGIN": "portal.example.com"}, "OSSBSS_LOGIN_ORIGIN"},
+		"same port":                 {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ADDR": ":8446"}, "different port"},
+		"bad addr":                  {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ADDR": "8447"}, "OSSBSS_LOGIN_ADDR"},
+		"idle too short":            {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_IDLE": "10s"}, "OSSBSS_LOGIN_SESSION_IDLE"},
+		"max too long":              {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_MAX": "1000h"}, "OSSBSS_LOGIN_SESSION_MAX"},
+		"display name with a colon": {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_DISPLAY_NAME": "a:b"}, "OSSBSS_LOGIN_DISPLAY_NAME"},
+		"display name too long":     {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_DISPLAY_NAME": strings.Repeat("あ", 41)}, "OSSBSS_LOGIN_DISPLAY_NAME"},
+		"argon2":                    {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ARGON2": "m=1,t=1,p=1"}, "OSSBSS_LOGIN_ARGON2"},
+		"idle beyond max":           {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_IDLE": "2h", "OSSBSS_LOGIN_SESSION_MAX": "1h"}, "must not be longer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setAccess(t)

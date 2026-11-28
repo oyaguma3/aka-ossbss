@@ -1,0 +1,32 @@
+{{define "content" -}}
+{{with .Data -}}
+<div class="card bg-base-100 shadow max-w-xl mx-auto">
+  <div class="card-body">
+    <h1 class="card-title">ログインの登録（1 / 2）: パスワード</h1>
+    {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
+    <p class="text-sm"><strong>{{.Email}}</strong> のパスワードを決めます。次の画面で、認証アプリ（確認コード）を登録します。</p>
+    <ul class="text-sm list-disc pl-5">
+      <li>12 文字以上（128 文字まで）。文字の種類は問いません。空白や日本語も使えます。</li>
+      <li>よく使われているパスワードと、メールアドレスを含むものは使えません。</li>
+    </ul>
+    <form method="post" action="/enroll/password" class="flex flex-col gap-2" autocomplete="off">
+      {{/* パスワードの管理の道具が、利用者名と組で保存できるようにする。 */ -}}
+      <input type="email" name="email" value="{{.Email}}" autocomplete="username" readonly class="hidden">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">パスワード</legend>
+        <input type="password" name="password" class="input w-full{{if .Errors.password}} input-error{{end}}" autocomplete="new-password" required autofocus>
+        {{template "field-error" .Errors.password}}
+      </fieldset>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">パスワード（もう一度）</legend>
+        <input type="password" name="confirm" class="input w-full{{if .Errors.confirm}} input-error{{end}}" autocomplete="new-password" required>
+        {{template "field-error" .Errors.confirm}}
+      </fieldset>
+      <div class="card-actions justify-end mt-2">
+        <button type="submit" class="btn btn-primary">次へ</button>
+      </div>
+    </form>
+  </div>
+</div>
+{{- end}}
+{{- end}}

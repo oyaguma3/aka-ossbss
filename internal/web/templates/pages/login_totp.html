@@ -1,0 +1,21 @@
+{{define "content" -}}
+{{with .Data -}}
+<div class="card bg-base-100 shadow max-w-md mx-auto">
+  <div class="card-body">
+    <h1 class="card-title">確認コード</h1>
+    {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
+    <p class="text-sm">認証アプリに出ている 6 桁の数字を入力してください。</p>
+    <form method="post" action="/login/totp" class="flex flex-col gap-2">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">確認コード</legend>
+        <input type="text" name="code" class="input w-full font-mono" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required autofocus>
+      </fieldset>
+      <div class="card-actions justify-between mt-2">
+        <a href="/login" class="btn btn-ghost">やり直す</a>
+        <button type="submit" class="btn btn-primary">ログイン</button>
+      </div>
+    </form>
+  </div>
+</div>
+{{- end}}
+{{- end}}

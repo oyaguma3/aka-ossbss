@@ -265,3 +265,16 @@
 <p class="text-sm text-base-content/60">AP には名前で設定します。名前を書けない AP だけ IP アドレスを書きます（スロットの移動やエッジの入れ替えで変わります。サーバー証明書には名前だけが入るので、名前と IP アドレスを照らし合わせる AP はつながりません）。</p>
 {{- else}}配置がまだありません。{{end}}
 {{- end}}
+
+{{/* invite-link は、出した直後の招待のリンク（引数はリンク。空なら出さない）。1 度だけ出し、出し直せない（設計概要 §5.4）。 */}}
+{{define "invite-link" -}}
+{{- with .}}
+<div class="card bg-base-100 shadow border border-warning mb-4" id="invite-link">
+  <div class="card-body">
+    <h2 class="card-title">招待のリンク</h2>
+    <input type="text" readonly value="{{.}}" class="input w-full font-mono text-sm" aria-label="招待のリンク" autocomplete="off">
+    <p class="text-sm">このリンクを、本人に渡してください（メールは送りません）。<strong>このリンクが出るのは今だけです。</strong>24 時間有効で、1 回だけ使えます。なくしたときは、アカウントの詳細で「招待をやり直す」を押してください。</p>
+  </div>
+</div>
+{{- end}}
+{{- end}}

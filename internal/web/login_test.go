@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,8 @@ import (
 	"github.com/oyaguma3/aka-ossbss/internal/audit"
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
+	"github.com/oyaguma3/aka-ossbss/internal/kek"
+	"github.com/oyaguma3/aka-ossbss/internal/login"
 )
 
 // 顧客の入口（設計概要 §5.2・§5.6。手順 ①）の試験。
@@ -87,21 +90,37 @@ func (headerIdent) Dev() bool                     { return false }
 
 // loginEnv は、顧客の入口を開いた画面（運用の入口 ops と顧客の入口 cust）。時計は now を進めて動かす。
 type loginEnv struct {
-	t    *testing.T
-	db   *fakeDB
-	now  time.Time
-	logs *bytes.Buffer
-	ops  http.Handler
-	cust http.Handler
+	t      *testing.T
+	db     *fakeDB
+	now    time.Time
+	logs   *bytes.Buffer
+	ops    http.Handler
+	cust   http.Handler
+	kek    *kek.KEK
+	hasher *countingHasher
+}
+
+// testHasher は試験用の軽い値のハッシュの部品。
+func testHasher(t *testing.T) *countingHasher {
+	t.Helper()
+	h, err := login.NewHasher(login.Params{Memory: 64, Time: 1, Threads: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &countingHasher{Hasher: h}
 }
 
 func newLoginEnv(t *testing.T, origin string) *loginEnv {
 	t.Helper()
-	e := &loginEnv{t: t, db: newFakeDB(), now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), logs: &bytes.Buffer{}}
-	e.db.loginSessions = map[string]*fakeLoginSession{}
+	e := &loginEnv{t: t, db: newFakeDB(), now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), logs: &bytes.Buffer{}, hasher: testHasher(t)}
+	var err error
+	if e.kek, err = kek.Generate(io.Discard); err != nil {
+		t.Fatal(err)
+	}
 	h, err := New(Options{Radsec: newFakeRadsec(), Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Version: "test", DB: e.db,
-		Identifier: headerIdent{}, Provisioner: newFakePV(), AuditFiles: audit.NewFiles(t.TempDir(), 14),
-		Login: &LoginOptions{Origin: origin, SessionIdle: time.Hour, SessionMax: 12 * time.Hour, Now: func() time.Time { return e.now }}})
+		Identifier: headerIdent{}, Provisioner: newFakePV(), AuditFiles: audit.NewFiles(t.TempDir(), 14), KEK: e.kek,
+		Login: &LoginOptions{Origin: origin, SessionIdle: time.Hour, SessionMax: 12 * time.Hour, Now: func() time.Time { return e.now },
+			Hasher: e.hasher, DisplayName: "試験の入口"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +132,8 @@ func newLoginEnv(t *testing.T, origin string) *loginEnv {
 func (e *loginEnv) session(email string, mod func(*db.LoginSession)) string {
 	e.t.Helper()
 	value, hash := newToken()
-	s := &fakeLoginSession{email: email, LoginSession: db.LoginSession{ID: int64(len(e.db.loginSessions) + 1), AccountID: e.db.accounts[email].ID,
+	e.db.login.nextID++
+	s := &fakeLoginSession{email: email, LoginSession: db.LoginSession{ID: e.db.login.nextID, AccountID: e.db.accounts[email].ID,
 		Kind: db.SessionFull, Method: db.MethodPasskey, CreatedAt: e.now, VerifiedAt: e.now, LastSeenAt: e.now, ExpiresAt: e.now.Add(12 * time.Hour)}}
 	if mod != nil {
 		mod(&s.LoginSession)
@@ -148,6 +168,17 @@ func (e *loginEnv) req(method, path, cookie string, form url.Values, hdr map[str
 	w := httptest.NewRecorder()
 	e.cust.ServeHTTP(w, r)
 	return w
+}
+
+// setCookies は、応答が値を入れたクッキー（消すクッキーを除く）を、名前から値への表で返す。
+func setCookies(w *httptest.ResponseRecorder) map[string]string {
+	m := map[string]string{}
+	for _, c := range w.Result().Cookies() {
+		if c.Value != "" && c.MaxAge >= 0 {
+			m[c.Name] = c.Value
+		}
+	}
+	return m
 }
 
 // cleared は、応答がセッションのクッキーを消しているか。
@@ -202,6 +233,27 @@ func TestOpsEntranceWithoutLogin(t *testing.T) {
 	}
 	if w := do(h.Routes(), "GET", "/", map[string]string{"X-Test-Email": "a@example.com"}); w.Code != http.StatusOK {
 		t.Errorf("tenant user: %d", w.Code)
+	}
+	// 招待は出せない（ボタンを出さず、口も断る）。アカウントの作成は、Access のポリシーの案内のまま。
+	admin := map[string]string{"X-Test-Email": "d@example.com"}
+	if body := do(h.Routes(), "GET", "/accounts/1", admin).Body.String(); strings.Contains(body, "招待をやり直す") {
+		t.Error("the redo button is shown without the customer entrance")
+	}
+	r := httptest.NewRequest("POST", "http://ossbss.example/accounts/1/invite", strings.NewReader("from_role=tenant_user&from_tenant=10"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("X-Test-Email", "d@example.com")
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, r)
+	if w.Code != http.StatusConflict {
+		t.Errorf("invite without the customer entrance: %d", w.Code)
+	}
+	r = httptest.NewRequest("POST", "http://ossbss.example/accounts", strings.NewReader("email=n@example.com&role=tenant_user&tenant=10"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("X-Test-Email", "d@example.com")
+	w = httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, r)
+	if body := w.Body.String(); w.Code != http.StatusOK || strings.Contains(body, "/invite?t=") || !strings.Contains(body, "Cloudflare Access のポリシーにも") {
+		t.Errorf("create without the customer entrance: %d", w.Code)
 	}
 }
 
@@ -330,12 +382,24 @@ func TestCustomerSessionRefused(t *testing.T) {
 	gone("unknown token", unknown, 0)
 	gone("malformed", "not-a-token", 0)
 
-	// 招待のセッションは、ほかの画面ではログインしていないのと同じ（消さない）。
-	enroll := e.session("a@example.com", func(s *db.LoginSession) { s.Kind = db.SessionEnroll })
-	w := e.req("GET", "/subscribers", enroll, nil, nil)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?next=%2Fsubscribers" || cleared(w) || e.db.sessionCount() != 1 {
-		t.Errorf("enroll: %d %q cleared=%v sessions=%d", w.Code, w.Header().Get("Location"), cleared(w), e.db.sessionCount())
+	// 招待のセッションは、資格情報の登録の口だけで使える。ほかの画面は開けず、登録の画面へ送る（消さない）。
+	enroll := e.session("a@example.com", func(s *db.LoginSession) { s.Kind, s.ExpiresAt = db.SessionEnroll, e.now.Add(30*time.Minute) })
+	for _, path := range []string{"/", "/subscribers", "/accounts"} {
+		w := e.req("GET", path, enroll, nil, nil)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/enroll" || cleared(w) || e.db.sessionCount() != 1 {
+			t.Errorf("enroll %s: %d %q cleared=%v sessions=%d", path, w.Code, w.Header().Get("Location"), cleared(w), e.db.sessionCount())
+		}
 	}
+	if w := e.req("POST", "/subscribers/440100000000001/state", enroll, url.Values{"state": {"inactive"}}, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/enroll" {
+		t.Errorf("enroll POST: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := e.req("GET", "/enroll", enroll, nil, nil); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `action="/logout"`) {
+		t.Errorf("enroll page: %d", w.Code)
+	}
+	// 30 分で切れる。
+	e.now = e.now.Add(30 * time.Minute)
+	gone("enroll expired", enroll, 0)
+	e.now = e.now.Add(-30 * time.Minute)
 
 	// DB を使えなければ 503（ログインの画面へは送らない）。
 	cookie = e.session("a@example.com", nil)
@@ -373,9 +437,9 @@ func TestLoginPage(t *testing.T) {
 	for _, email := range []string{"a@example.com", "nobody@example.com", "d@example.com", " A@Example.com ", "bad address"} {
 		w := e.req("POST", "/login", "", url.Values{"email": {email}, "password": {"correct horse battery staple"}, "next": {"/subscribers"}}, nil)
 		body := w.Body.String()
-		if w.Code != http.StatusUnauthorized || !strings.Contains(body, msgLoginFailed) || len(w.Result().Cookies()) != 0 ||
+		if w.Code != http.StatusUnauthorized || !strings.Contains(body, msgLoginFailed) || len(setCookies(w)) != 0 ||
 			strings.Contains(body, "correct horse") || !strings.Contains(body, `name="next" value="/subscribers"`) {
-			t.Errorf("%q: %d cookies=%d %s", email, w.Code, len(w.Result().Cookies()), body)
+			t.Errorf("%q: %d cookies=%v %s", email, w.Code, setCookies(w), body)
 		}
 	}
 	logs := e.logs.String()
@@ -437,7 +501,8 @@ func TestLogout(t *testing.T) {
 
 // TestSessionCookie は、セッションのクッキーの名前と属性（設計概要 §5.6）を確かめる。
 func TestSessionCookie(t *testing.T) {
-	l, err := newLogin(LoginOptions{Origin: loginOrigin, SessionIdle: time.Hour, SessionMax: 12 * time.Hour})
+	hasher := testHasher(t)
+	l, err := newLogin(LoginOptions{Origin: loginOrigin, SessionIdle: time.Hour, SessionMax: 12 * time.Hour, Hasher: hasher})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +516,7 @@ func TestSessionCookie(t *testing.T) {
 		t.Errorf("clearing cookie = %+v", c)
 	}
 	// 手元の確かめ用の http://localhost では、__Host- と Secure を外す。
-	local, err := newLogin(LoginOptions{Origin: "http://localhost:18447", SessionIdle: time.Hour, SessionMax: 12 * time.Hour})
+	local, err := newLogin(LoginOptions{Origin: "http://localhost:18447", SessionIdle: time.Hour, SessionMax: 12 * time.Hour, Hasher: hasher})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,9 +524,10 @@ func TestSessionCookie(t *testing.T) {
 		t.Errorf("local cookie = %+v, host %q", c, local.host)
 	}
 	for _, bad := range []LoginOptions{
-		{Origin: "portal.example.com", SessionIdle: time.Hour, SessionMax: time.Hour},
-		{Origin: "https://portal.example.com/", SessionIdle: time.Hour, SessionMax: time.Hour},
-		{Origin: "https://portal.example.com", SessionMax: time.Hour},
+		{Origin: "portal.example.com", SessionIdle: time.Hour, SessionMax: time.Hour, Hasher: hasher},
+		{Origin: "https://portal.example.com/", SessionIdle: time.Hour, SessionMax: time.Hour, Hasher: hasher},
+		{Origin: "https://portal.example.com", SessionMax: time.Hour, Hasher: hasher},
+		{Origin: "https://portal.example.com", SessionIdle: time.Hour, SessionMax: time.Hour},
 	} {
 		if _, err := newLogin(bad); err == nil {
 			t.Errorf("%+v was accepted", bad)
@@ -500,6 +566,10 @@ func TestSafeNext(t *testing.T) {
 		"/login":                        "",
 		"/login?next=/x":                "",
 		"/logout":                       "",
+		"/login/totp":                   "",
+		"/invite?t=abc":                 "",
+		"/enroll":                       "",
+		"/enroll/totp":                  "",
 		"/a\nb":                         "",
 		"/" + strings.Repeat("a", 2000): "",
 	} {

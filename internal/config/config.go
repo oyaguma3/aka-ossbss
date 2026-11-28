@@ -14,8 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
+	"github.com/oyaguma3/aka-ossbss/internal/login"
 )
 
 // Config は aka-ossbss の設定。
@@ -64,6 +67,10 @@ type Config struct {
 	// LoginSessionIdle と LoginSessionMax は、顧客の入口のセッションの無操作の期限と絶対の期限（設計概要 §5.6）。
 	LoginSessionIdle time.Duration
 	LoginSessionMax  time.Duration
+	// LoginDisplayName は、認証アプリ（確認コード）とパスキーの画面に出る名前。LoginArgon2 はパスワードのハッシュ（argon2id）の値
+	// （設計概要 §5.3・§5.10）。
+	LoginDisplayName string
+	LoginArgon2      login.Params
 }
 
 // LoginEnabled は顧客の入口を開くか。
@@ -326,6 +333,21 @@ func (c *Config) loadLogin() []error {
 	}
 	if len(errs) == 0 && c.LoginSessionIdle > c.LoginSessionMax {
 		errs = append(errs, errors.New("OSSBSS_LOGIN_SESSION_IDLE: must not be longer than OSSBSS_LOGIN_SESSION_MAX"))
+	}
+
+	// 認証アプリの一覧に「名前:メールアドレス」と出るので、: と制御文字は使わせない。
+	c.LoginDisplayName = cmp.Or(strings.TrimSpace(os.Getenv("OSSBSS_LOGIN_DISPLAY_NAME")), "aka-ossbss")
+	if n := utf8.RuneCountInString(c.LoginDisplayName); n > 40 || strings.ContainsRune(c.LoginDisplayName, ':') ||
+		strings.ContainsFunc(c.LoginDisplayName, unicode.IsControl) {
+		errs = append(errs, errors.New("OSSBSS_LOGIN_DISPLAY_NAME: must be up to 40 characters without ':' or control characters"))
+	}
+	c.LoginArgon2 = login.DefaultParams
+	if v := os.Getenv("OSSBSS_LOGIN_ARGON2"); v != "" {
+		p, err := login.ParseParams(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("OSSBSS_LOGIN_ARGON2: %w", err))
+		}
+		c.LoginArgon2 = p
 	}
 	return errs
 }

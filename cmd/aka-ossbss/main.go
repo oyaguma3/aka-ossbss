@@ -26,6 +26,7 @@ import (
 	"github.com/oyaguma3/aka-ossbss/internal/config"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
 	"github.com/oyaguma3/aka-ossbss/internal/kek"
+	"github.com/oyaguma3/aka-ossbss/internal/login"
 	"github.com/oyaguma3/aka-ossbss/internal/radsec"
 	"github.com/oyaguma3/aka-ossbss/internal/reconcile"
 	"github.com/oyaguma3/aka-ossbss/internal/scheduler"
@@ -45,7 +46,9 @@ commands:
   check-provisioner  aka-provisioner に接続できるか確かめる
   gen-client-cert    aka-provisioner に提示するクライアント証明書と秘密鍵を作る
                      （aka-ossbss gen-client-cert -h で使い方を表示）
-  gen-kek [-out ファイル]  一括投入の待ちのファイルを暗号化する KEK を作る（-out を省くと標準出力）
+  gen-kek [-out ファイル]  一括投入の待ちのファイルと確認コードの秘密の値を暗号化する KEK を作る（-out を省くと標準出力）
+  rotate-kek -old ファイル -new ファイル
+                     確認コードの秘密の値を、新しい KEK で暗号化し直す（aka-ossbss を止めてから動かす）
 
 設定は環境変数（接頭辞 OSSBSS_）で与える。
 `
@@ -73,6 +76,8 @@ func main() {
 		err = genClientCert(args[1:], os.Stdout, os.Stderr)
 	case "gen-kek":
 		err = genKEK(args[1:], os.Stdout, os.Stderr)
+	case "rotate-kek":
+		err = rotateKEK(ctx, args[1:], os.Stdout, os.Stderr)
 	case "-h", "-help", "--help", "help":
 		fmt.Print(usage)
 	default:
@@ -216,7 +221,19 @@ func serve(ctx context.Context) error {
 	// 顧客の入口（設計概要 §5.2）。OSSBSS_LOGIN_ORIGIN を設定したときだけ開く。
 	var loginOpts *web.LoginOptions
 	if cfg.LoginEnabled() {
-		loginOpts = &web.LoginOptions{Origin: cfg.LoginOrigin, SessionIdle: cfg.LoginSessionIdle, SessionMax: cfg.LoginSessionMax}
+		hasher, err := newHasher(cfg, log)
+		if err != nil {
+			return err
+		}
+		// KEK を入れ替えた・失ったときに気づけるよう、今の KEK で読めない確認コードの秘密の値を数える（設計概要 §5.9）。
+		if n, err := d.CountTOTPOtherKEK(ctx, key.ID()); err != nil {
+			return err
+		} else if n > 0 {
+			log.Warn("some TOTP secrets were encrypted with another KEK; those users cannot log in with a password until the KEK is restored "+
+				"(or their invites are reissued)", "event_id", "LOGIN_DECRYPT_ERR", "count", n, "kek_id", key.ID())
+		}
+		loginOpts = &web.LoginOptions{Origin: cfg.LoginOrigin, SessionIdle: cfg.LoginSessionIdle, SessionMax: cfg.LoginSessionMax,
+			Hasher: hasher, DisplayName: cfg.LoginDisplayName}
 		log.Info("customer entrance", "origin", cfg.LoginOrigin, "addr", cfg.LoginAddr,
 			"session_idle", cfg.LoginSessionIdle.String(), "session_max", cfg.LoginSessionMax.String())
 	}
@@ -232,6 +249,25 @@ func serve(ctx context.Context) error {
 		servers = append(servers, server.Options{Addr: cfg.LoginAddr, Handler: h.LoginRoutes(), Log: log, WriteTimeout: writeTimeout})
 	}
 	return server.RunAll(ctx, servers...)
+}
+
+// newHasher は、顧客の入口のパスワードのハッシュ（argon2id）を用意し、1 回の計算の時間を計ってログに出す
+// （値を VPS で 0.3〜0.5 秒に合わせるための目安。設計概要 §5.3。LI2-6）。
+func newHasher(cfg config.Config, log *slog.Logger) (*login.Hasher, error) {
+	start := time.Now()
+	h, err := login.NewHasher(cfg.LoginArgon2)
+	if err != nil {
+		log.Error("cannot prepare the password hasher", "event_id", "LOGIN_CONFIG_ERR", "error", err)
+		return nil, err
+	}
+	took := time.Since(start)
+	attrs := []any{"argon2", cfg.LoginArgon2.String(), "duration_ms", took.Milliseconds()}
+	if took < 100*time.Millisecond || took > time.Second {
+		log.Warn("password hash: one computation is outside 0.1s to 1s; adjust OSSBSS_LOGIN_ARGON2 (aim for 0.3s to 0.5s)", attrs...)
+	} else {
+		log.Info("password hash", attrs...)
+	}
+	return h, nil
 }
 
 // auditRetentionDays は監査ログの日ごとのファイルを持つ日数（ほかのノードと同じ。PostgreSQL の監査ログは 13 か月）。

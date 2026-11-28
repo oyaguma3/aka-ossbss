@@ -18,8 +18,8 @@ import (
 )
 
 // 顧客の入口（設計概要 §5.2〜§5.6）: テナントの利用者（A・B）が、aka-ossbss のログインで作ったセッションで入る。
-// 手順 ①（LI1-1〜LI1-8）では、入口・セッションの確かめ・ログインの画面の骨組み・ログアウトまでを作る。
-// 資格情報（パスワード＋確認コード、パスキー）と招待は手順 ②・③ で足すので、今はログインに成功する道がない。
+// このファイルは入口とセッションの確かめ・ログインの画面・ログアウト（手順 ①）。招待と登録は login_invite.go、
+// パスワード＋確認コードのログインと試行の制限は login_password.go（手順 ②）。パスキーは手順 ③ で足す。
 
 // LoginOptions は顧客の入口の設定。
 type LoginOptions struct {
@@ -30,10 +30,21 @@ type LoginOptions struct {
 	SessionMax  time.Duration
 	// Now は今の時刻（nil なら time.Now。試験で差し替える）。
 	Now func() time.Time
+	// Hasher はパスワードのハッシュ（login.Hasher）。DisplayName は認証アプリに出る名前（OSSBSS_LOGIN_DISPLAY_NAME）。
+	Hasher      PasswordHasher
+	DisplayName string
 }
 
-// login は顧客の入口の設定（確かめて、使う形にしたもの）。
-type login struct {
+// PasswordHasher はパスワードのハッシュの計算（*login.Hasher が満たす）。どの失敗の道でも、Verify か Waste のどちらかを
+// ちょうど 1 回呼ぶ（応答の時間をそろえる。設計概要 §5.5。LG7）。
+type PasswordHasher interface {
+	Hash(ctx context.Context, password string) (string, error)
+	Verify(ctx context.Context, password, encoded string) (ok, rehash bool, err error)
+	Waste(ctx context.Context, password string) error
+}
+
+// loginSetup は顧客の入口の設定（確かめて、使う形にしたもの）。
+type loginSetup struct {
 	origin string
 	// host は要求の Host と比べる値（origin のホスト名とポート）。
 	host string
@@ -42,6 +53,9 @@ type login struct {
 	idle   time.Duration
 	max    time.Duration
 	now    func() time.Time
+	hasher PasswordHasher
+	// displayName は認証アプリに出る名前。
+	displayName string
 }
 
 // セッションのクッキーの名前（設計概要 §5.6）。https の origin では __Host-（Secure・Path=/・Domain なしをブラウザーが強制する）を付ける。
@@ -49,9 +63,12 @@ type login struct {
 const (
 	sessionCookieName      = "__Host-ossbss_session"
 	sessionCookieNameLocal = "ossbss_session"
+	// flowCookie は途中の状態（確認コードの画面、確認コードの登録）、hintCookie は登録の後のログインの画面に入れておくメールアドレス。
+	flowCookie = "ossbss_flow"
+	hintCookie = "ossbss_login_hint"
 )
 
-func newLogin(o LoginOptions) (*login, error) {
+func newLogin(o LoginOptions) (*loginSetup, error) {
 	u, err := url.Parse(o.Origin)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || o.Origin != u.Scheme+"://"+u.Host {
 		return nil, fmt.Errorf("web: login origin %q must be scheme://host", o.Origin)
@@ -59,22 +76,41 @@ func newLogin(o LoginOptions) (*login, error) {
 	if o.SessionIdle <= 0 || o.SessionMax <= 0 {
 		return nil, errors.New("web: login session limits are required")
 	}
-	l := &login{origin: o.Origin, host: u.Host, secure: u.Scheme == "https", idle: o.SessionIdle, max: o.SessionMax, now: o.Now}
+	if o.Hasher == nil {
+		return nil, errors.New("web: the password hasher is required for the customer entrance")
+	}
+	l := &loginSetup{origin: o.Origin, host: u.Host, secure: u.Scheme == "https", idle: o.SessionIdle, max: o.SessionMax, now: o.Now,
+		hasher: o.Hasher, displayName: cmp.Or(o.DisplayName, "aka-ossbss")}
 	if l.now == nil {
 		l.now = time.Now
 	}
 	return l, nil
 }
 
-func (l *login) cookieName() string {
+func (l *loginSetup) cookieName() string { return l.prefixed("ossbss_session") }
+
+// prefixed はクッキーの名前を返す。https の origin では __Host- を付ける。
+func (l *loginSetup) prefixed(name string) string {
 	if l.secure {
-		return sessionCookieName
+		return "__Host-" + name
 	}
-	return sessionCookieNameLocal
+	return name
+}
+
+// shortCookie は、短い間だけ使うクッキー（途中の状態、ログインの画面に入れておくメールアドレス）を作る。
+// 同じサイトの中の画面の移り変わりでだけ送らせる（SameSite=Strict）。value が空なら、消すクッキー。
+func (l *loginSetup) shortCookie(name, value string, maxAge time.Duration) *http.Cookie {
+	c := &http.Cookie{Name: l.prefixed(name), Value: value, Path: "/", Secure: l.secure, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	if value == "" {
+		c.MaxAge = -1
+	} else {
+		c.MaxAge = int(maxAge.Seconds())
+	}
+	return c
 }
 
 // sessionCookie はセッションのクッキーを作る。value が空なら、消すクッキー。
-func (l *login) sessionCookie(value string, expires time.Time) *http.Cookie {
+func (l *loginSetup) sessionCookie(value string, expires time.Time) *http.Cookie {
 	c := &http.Cookie{Name: l.cookieName(), Value: value, Path: "/", Secure: l.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode}
 	if value == "" {
 		c.MaxAge = -1
@@ -149,12 +185,13 @@ func (h *Handler) loadSession(r *http.Request) (db.LoginSession, db.Account, ses
 	if err != nil {
 		return db.LoginSession{}, db.Account{}, sessionNone, err
 	}
-	if s.Kind != db.SessionFull {
-		// 招待のセッション（手順 ②）は、資格情報の登録の口だけで使う。ほかの画面では、ログインしていないのと同じ。
-		return db.LoginSession{}, db.Account{}, sessionNone, nil
-	}
 	now := h.login.now()
-	if !now.Before(s.ExpiresAt) || now.Sub(s.LastSeenAt) >= h.login.idle || u.Disabled || !u.Role.TenantScoped() {
+	// 招待のセッションは 30 分の絶対の期限だけ（無操作の期限は見ない）。
+	idle := h.login.idle
+	if s.Kind == db.SessionEnroll {
+		idle = h.login.max
+	}
+	if !now.Before(s.ExpiresAt) || now.Sub(s.LastSeenAt) >= idle || u.Disabled || !u.Role.TenantScoped() {
 		if err := h.db.DeleteLoginSession(ctx, s.ID); err != nil {
 			h.log.Warn("cannot delete an unusable login session", "error", err)
 		}
@@ -172,7 +209,7 @@ func (h *Handler) loadSession(r *http.Request) (db.LoginSession, db.Account, ses
 
 // authenticateSession は顧客の入口で要求の利用者を決める（設計概要 §5.2・§5.6）。
 // Cf-Access-Jwt-Assertion は見ない。Host が顧客用のホスト名と違えば 421、セッションがなければログインの画面へ送る
-// （GET 以外は 401）。ログインの画面（/login）とログアウト（/logout）は、セッションがなくても通す。
+// （GET 以外は 401）。ログイン・ログアウト・招待の確認の口（openPath）は、セッションがなくても通す。
 func (h *Handler) authenticateSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isPublic(r.URL.Path) {
@@ -194,17 +231,49 @@ func (h *Handler) authenticateSession(next http.Handler) http.Handler {
 		if state == sessionGone {
 			http.SetCookie(w, h.login.sessionCookie("", time.Time{}))
 		}
-		if state == sessionOK {
+		open := openPath(r.URL.Path)
+		switch {
+		case state == sessionOK && s.Kind == db.SessionEnroll:
+			// 招待のセッションは、資格情報の登録の口だけで使える（設計概要 §5.4）。ほかの画面は開けず、登録の画面へ送る。
+			// 画面の利用者（userFrom）には入れない（メニューを出さず、ほかの操作の権限を持たせない）。
+			if info, ok := r.Context().Value(reqInfoKey{}).(*reqInfo); ok {
+				info.email = u.Email
+			}
+			if !open && !strings.HasPrefix(r.URL.Path, "/enroll") {
+				seeOther(w, r, "/enroll")
+				return
+			}
+			r = r.WithContext(context.WithValue(context.WithValue(r.Context(), sessionKey{}, s), enrollKey{}, u))
+		case state == sessionOK:
 			if info, ok := r.Context().Value(reqInfoKey{}).(*reqInfo); ok {
 				info.email = u.Email
 			}
 			r = r.WithContext(context.WithValue(withUser(r.Context(), u), sessionKey{}, s))
-		} else if r.URL.Path != "/login" && r.URL.Path != "/logout" {
+		case !open:
 			h.toLogin(w, r, state == sessionGone)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// openPath は、セッションがなくても通す顧客の入口のパスか（ログイン、確認コードの画面、ログアウト、招待の確認）。
+func openPath(path string) bool {
+	return path == "/login" || path == "/login/totp" || path == "/logout" || path == "/invite"
+}
+
+type enrollKey struct{}
+
+// enrollUser は、招待のセッションの持ち主を返す（招待のセッションの要求だけ）。
+func enrollUser(ctx context.Context) (db.Account, bool) {
+	u, ok := ctx.Value(enrollKey{}).(db.Account)
+	return u, ok
+}
+
+// fullSession は、要求が完全なセッション（ログイン済み）か。
+func fullSession(ctx context.Context) bool {
+	s, ok := sessionFrom(ctx)
+	return ok && s.Kind == db.SessionFull
 }
 
 // toLogin は、ログインしていない要求をログインの画面へ送る（LI1-5）。GET はログインの後に元の画面へ戻れるよう、
@@ -241,14 +310,14 @@ func safeNext(s string) string {
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || !strings.HasPrefix(u.Path, "/") {
 		return ""
 	}
-	if u.Path == "/login" || u.Path == "/logout" {
+	if openPath(u.Path) || strings.HasPrefix(u.Path, "/enroll") {
 		return ""
 	}
 	return u.RequestURI()
 }
 
 // msgLoginFailed は、ログインの誤りの文（設計概要 §5.5。LG7）。登録がない・パスワードが違う・資格情報を持たない・
-// 締め出し中のどれでも、この 1 つだけを返す。
+// 確認コードが違う・締め出し中のどれでも、この 1 つだけを返す。
 const msgLoginFailed = "メールアドレス、パスワード、確認コードのいずれかが正しくありません。続けて間違えると、しばらくログインできなくなります。"
 
 // ログアウトの監査ログの操作の名前（設計概要 §5.8）。
@@ -262,47 +331,31 @@ type loginData struct {
 	Error  string
 }
 
-// loginPage はログインの画面を出す。ログイン済みなら、戻る先（なければトップ）へ送る。
+// loginPage はログインの画面（1 画面目）を出す。ログイン済みなら、戻る先（なければトップ）へ送る。
 func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	next := safeNext(q.Get("next"))
-	if _, ok := sessionFrom(r.Context()); ok {
+	if fullSession(r.Context()) {
 		seeOther(w, r, cmp.Or(next, "/"))
 		return
 	}
 	d := loginData{Next: next}
 	switch {
+	case q.Get("enrolled") != "":
+		d.Notice = "登録が済みました。ログインしてください。確認コードは、登録の確認に使ったものの次に出るコードを入力してください。"
+		// 登録の後は、メールアドレスを入れておく（1 回だけ）。
+		if c, err := r.Cookie(h.login.prefixed(hintCookie)); err == nil && authz.ValidEmail(c.Value) {
+			d.Email = c.Value
+		}
+		http.SetCookie(w, h.login.shortCookie(hintCookie, "", 0))
 	case q.Get("expired") != "":
 		d.Notice = "時間が経ったのでログアウトしました。ログインし直してください。"
+	case q.Get("again") != "":
+		d.Notice = "時間が経ちました。もう一度ログインしてください。"
 	case q.Get("out") != "":
 		d.Notice = "ログアウトしました。"
 	}
 	h.render(w, r, http.StatusOK, "login", "ログイン", d)
-}
-
-// loginSubmit はログインの 1 画面目の送信を受ける。
-// 手順 ① では資格情報がまだないので、いつも誤りの文を返す（誰も入れない。LI1-2）。確かめは手順 ②（パスワード＋確認コード）で足す。
-func (h *Handler) loginSubmit(w http.ResponseWriter, r *http.Request) {
-	if _, ok := sessionFrom(r.Context()); ok {
-		seeOther(w, r, "/")
-		return
-	}
-	if err := parseForm(w, r); err != nil {
-		h.renderError(w, r, http.StatusBadRequest, "フォームを読めません。画面を開き直してください。")
-		return
-	}
-	// 記録に残すのは、アカウントに使える形のメールアドレスだけ（入力の欄に入れたほかの値を残さない）。
-	email := authz.NormalizeEmail(r.PostFormValue("email"))
-	logged := email
-	if !authz.ValidEmail(email) {
-		logged = "(invalid)"
-	}
-	h.log.InfoContext(r.Context(), "login failed", "event_id", "LOGIN_FAILED", "email", logged, "remote", h.clientIP(r), "reason", "no_credentials")
-	if len(email) > 64 {
-		email = ""
-	}
-	h.render(w, r, http.StatusUnauthorized, "login", "ログイン",
-		loginData{Email: email, Next: safeNext(r.PostFormValue("next")), Error: msgLoginFailed})
 }
 
 // logout はセッションを消してログインの画面へ送る。
@@ -319,8 +372,10 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	u := userFrom(r.Context())
-	h.record(r, auditLoginLogout, u.Email, u.TenantID, nil)
+	// 招待のセッション（登録の途中でやめた）は、ログインではないので監査ログに残さない。
+	if u := userFrom(r.Context()); u.Email != "" {
+		h.record(r, auditLoginLogout, u.Email, u.TenantID, nil)
+	}
 	http.SetCookie(w, h.login.sessionCookie("", time.Time{}))
 	seeOther(w, r, "/login?out=1")
 }

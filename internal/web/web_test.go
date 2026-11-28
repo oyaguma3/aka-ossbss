@@ -62,6 +62,7 @@ type fakeDB struct {
 	// 顧客の入口のセッション（login_test.go）。
 	loginSessions map[string]*fakeLoginSession
 	loginTouches  int
+	login         *fakeLoginState
 }
 
 func newFakeDB() *fakeDB {
@@ -73,7 +74,7 @@ func newFakeDB() *fakeDB {
 		"x@example.com": {ID: 5, Email: "x@example.com", Role: authz.Operator, Disabled: true},
 	},
 		tenants: []db.Tenant{{ID: 10, Name: "テナントA"}, {ID: 20, Name: "テナントB"}},
-		subs:    map[string]db.Entry{}}
+		subs:    map[string]db.Entry{}, loginSessions: map[string]*fakeLoginSession{}, login: newFakeLoginState()}
 }
 
 func (f *fakeDB) Ping(context.Context) error { return f.err }

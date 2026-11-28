@@ -1,0 +1,30 @@
+{{define "content" -}}
+{{with .Data -}}
+<div class="card bg-base-100 shadow max-w-xl mx-auto">
+  <div class="card-body">
+    <h1 class="card-title">ログインの登録（2 / 2）: 確認コード</h1>
+    {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
+    <ol class="text-sm list-decimal pl-5">
+      <li>スマートフォンの認証アプリ（確認コードを出すアプリ）で、下の QR コードを読み取ります。読み取れないときは、下の文字列を手で入力します。</li>
+      <li>認証アプリに出た 6 桁の数字を入力して、「登録する」を押します。</li>
+    </ol>
+    <div class="flex justify-center my-2"><img src="{{.QR}}" alt="認証アプリで読み取る QR コード" width="280" height="280" class="bg-white p-2 rounded"></div>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">手で入力するときの文字列（時間ベース・6 桁・30 秒）</legend>
+      <input type="text" readonly value="{{.Secret}}" id="totp-secret" class="input w-full font-mono" autocomplete="off">
+    </fieldset>
+    <form method="post" action="/enroll/totp" class="flex flex-col gap-2" autocomplete="off">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">確認コード</legend>
+        <input type="text" name="code" class="input w-full font-mono" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required autofocus>
+      </fieldset>
+      <div class="card-actions justify-between mt-2">
+        <a href="/enroll" class="btn btn-ghost">パスワードからやり直す</a>
+        <button type="submit" class="btn btn-primary">登録する</button>
+      </div>
+    </form>
+    <p class="text-sm text-base-content/60">登録が済むと、ログインの画面に移ります。この QR コードと文字列は、ほかの人に見せないでください。</p>
+  </div>
+</div>
+{{- end}}
+{{- end}}

@@ -1,0 +1,23 @@
+{{define "content" -}}
+{{with .Data -}}
+<div class="card bg-base-100 shadow max-w-xl mx-auto">
+  <div class="card-body">
+    <h1 class="card-title">招待</h1>
+    {{- if .Unusable}}
+    <p role="alert">この招待は使えません。管理者に招待のやり直しを依頼してください。</p>
+    <div class="card-actions justify-end"><a href="/login" class="btn">ログインの画面へ</a></div>
+    {{- else}}
+    <p><strong>{{.Email}}</strong> さんへの招待です。</p>
+    <p class="text-sm">「登録を始める」を押すと、ログインの方法（パスワードと、認証アプリの確認コード）を登録できます。押してから 30 分の内に登録を終えてください。この招待は 1 回だけ使えます（期限: {{datetime .ExpiresAt}}）。</p>
+    {{- with .Current}}
+    <div role="status" class="alert alert-warning"><span>いま {{.}} としてログインしています。登録を始めると、ログアウトします。</span></div>
+    {{- end}}
+    <form method="post" action="/invite" class="card-actions justify-end mt-2">
+      <input type="hidden" name="t" value="{{.Token}}">
+      <button type="submit" class="btn btn-primary">登録を始める</button>
+    </form>
+    {{- end}}
+  </div>
+</div>
+{{- end}}
+{{- end}}

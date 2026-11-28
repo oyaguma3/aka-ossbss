@@ -36,6 +36,19 @@ type DB interface {
 	LoginSessionByToken(ctx context.Context, tokenHash []byte) (db.LoginSession, db.Account, error)
 	TouchLoginSession(ctx context.Context, id int64, now time.Time) error
 	DeleteLoginSession(ctx context.Context, id int64) error
+	// 招待、パスワード＋確認コード、試行の記録と締め出し、途中の状態（設計概要 §5.3〜§5.5・§5.9）。
+	IssueInvite(ctx context.Context, i db.InviteIssue) (db.LoginReset, error)
+	InviteByToken(ctx context.Context, tokenHash []byte) (db.Invite, db.Account, error)
+	UseInvite(ctx context.Context, tokenHash []byte, s db.LoginSessionCreate) (db.Account, error)
+	PasswordByEmail(ctx context.Context, email string) (db.Account, *db.PasswordCred, error)
+	PasswordByAccount(ctx context.Context, id int64) (db.Account, *db.PasswordCred, error)
+	SetPassword(ctx context.Context, p db.PasswordSet) error
+	UpdatePasswordHash(ctx context.Context, accountID int64, old, new string) error
+	FinishLogin(ctx context.Context, f db.LoginFinish) (id, dropped int64, err error)
+	LoginLocks(ctx context.Context, email, remote string, now time.Time) (db.LoginLocked, error)
+	RecordLoginAttempt(ctx context.Context, a db.LoginAttempt, rules db.LockRules) (db.LoginLocked, error)
+	PutLoginFlow(ctx context.Context, tokenHash []byte, f db.LoginFlow) error
+	TakeLoginFlow(ctx context.Context, tokenHash []byte, kind string, now time.Time) (db.LoginFlow, error)
 	Tenants(ctx context.Context) ([]db.Tenant, error)
 	Subscriber(ctx context.Context, imsi string) (db.Entry, error)
 	ListSubscribers(ctx context.Context, f db.SubscriberFilter, after string, limit int) ([]db.Entry, error)
@@ -164,7 +177,7 @@ type Handler struct {
 	db      DB
 	// ident は運用の入口の利用者の決め方（Access の JWT か開発用の設定）。login は顧客の入口の設定（開かなければ nil）。
 	ident auth.Identifier
-	login *login
+	login *loginSetup
 	pv    Provisioner
 	// ops は加入者の操作の手順、rec は監査ログ。
 	ops *ledger.Ops
@@ -231,6 +244,10 @@ func New(opts Options) (*Handler, error) {
 		if h.login, err = newLogin(*opts.Login); err != nil {
 			return nil, err
 		}
+		// 確認コードの秘密の値を暗号化するので、顧客の入口には KEK が要る（設計概要 §5.9）。
+		if h.kek == nil {
+			return nil, fmt.Errorf("web: the KEK is required for the customer entrance")
+		}
 	}
 	if h.pages, err = parsePages(); err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
@@ -262,7 +279,14 @@ func (h *Handler) routes(e entrance) http.Handler {
 	if e == entranceCustomer {
 		mux.HandleFunc("GET /login", h.loginPage)
 		mux.HandleFunc("POST /login", h.loginSubmit)
+		mux.HandleFunc("GET /login/totp", h.loginTOTPPage)
+		mux.HandleFunc("POST /login/totp", h.loginTOTPSubmit)
 		mux.HandleFunc("POST /logout", h.logout)
+		mux.HandleFunc("GET /invite", h.invitePage)
+		mux.HandleFunc("POST /invite", h.inviteUse)
+		mux.HandleFunc("GET /enroll", h.enrollPage)
+		mux.HandleFunc("POST /enroll/password", h.enrollPassword)
+		mux.HandleFunc("POST /enroll/totp", h.enrollTOTP)
 		authenticate = h.authenticateSession
 	}
 	cop := http.NewCrossOriginProtection()
@@ -342,6 +366,7 @@ func (h *Handler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /accounts/{id}/disable", h.accountDisable)
 	mux.HandleFunc("POST /accounts/{id}/enable", h.accountEnable)
 	mux.HandleFunc("POST /accounts/{id}/delete", h.accountDelete)
+	mux.HandleFunc("POST /accounts/{id}/invite", h.accountInvite)
 
 	// 監査ログ（設計概要 §14。W10・W11）。
 	// RadSec の受け口（段階 4-3）。書き込みの後は、次の周回を待たずにループを起こす（OB18）。

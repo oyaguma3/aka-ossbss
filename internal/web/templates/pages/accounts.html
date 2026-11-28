@@ -45,6 +45,8 @@
   <p class="text-sm text-base-content/60 mb-6">あなたが作成・変更できるのは、このテナントのテナントユーザーだけです。テナント管理者のアカウントは、システム管理者が管理します。</p>
   {{- end}}
 
+  {{/* 招待のリンクは、押したばかりの作成のボタンのすぐ上に出す（一覧が長いと、画面の上の文は見えないため）。 */ -}}
+  {{template "invite-link" .InviteLink}}
   <div class="card bg-base-100 shadow">
     <div class="card-body">
       <h2 class="card-title">作成</h2>
@@ -53,7 +55,7 @@
           <fieldset class="fieldset">
             <legend class="fieldset-legend">メールアドレス</legend>
             <input name="email" type="email" value="{{.Form.Email}}" required maxlength="64" class="input w-full{{if .Form.Errors.email}} input-error{{end}}">
-            {{- if .Form.Errors.email}}{{template "field-error" .Form.Errors.email}}{{else}}<p class="label">Cloudflare Access でログインするメールアドレス</p>{{end}}
+            {{- if .Form.Errors.email}}{{template "field-error" .Form.Errors.email}}{{else}}<p class="label">{{if .Login}}ログインに使うメールアドレス{{else}}Cloudflare Access でログインするメールアドレス{{end}}</p>{{end}}
           </fieldset>
           {{- if .Admin}}
           <fieldset class="fieldset">
@@ -73,7 +75,7 @@
           {{- end}}
         </div>
         {{- if not .Admin}}<p class="text-sm text-base-content/60 my-2">このテナントのテナントユーザーとして作成します。</p>{{end}}
-        <p class="text-sm text-base-content/60 my-2">メールアドレスは、英数字と . _ - と @ の 64 文字までです（+ などは使えません）。作成した後に、Cloudflare Access のポリシーでもログインを許可してください。</p>
+        <p class="text-sm text-base-content/60 my-2">メールアドレスは、英数字と . _ - と @ の 64 文字までです（+ などは使えません）。{{if .Login}}テナントユーザーとテナント管理者は、作成の後に出る招待のリンクを本人に渡してください（メールは送りません）。運用担当とシステム管理者は、Cloudflare Access のポリシーでもログインを許可してください。{{else}}作成した後に、Cloudflare Access のポリシーでもログインを許可してください。{{end}}</p>
         <button type="submit" class="btn btn-primary">作成する</button>
       </form>
     </div>

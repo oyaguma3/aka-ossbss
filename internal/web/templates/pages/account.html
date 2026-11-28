@@ -8,6 +8,7 @@
 <div id="account">
   <h1 class="text-2xl font-bold mb-4">アカウント {{.Account.Email}}</h1>
   {{template "alerts" (dict "Message" .Message "Error" .Error)}}
+  {{template "invite-link" .InviteLink}}
 
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body">
@@ -63,9 +64,17 @@
     <form id="account-disable" hx-post="/accounts/{{.Account.ID}}/disable" hx-target="#account" hx-swap="outerHTML">{{template "account-from" .Account}}</form>
     <button type="button" class="btn btn-warning btn-outline" command="show-modal" commandfor="dialog-disable">無効にする</button>
     {{- end}}
+    {{- if .CanInvite}}
+    <form id="account-invite" hx-post="/accounts/{{.Account.ID}}/invite" hx-target="#account" hx-swap="outerHTML">{{template "account-from" .Account}}</form>
+    <button type="button" class="btn btn-outline" command="show-modal" commandfor="dialog-invite">招待をやり直す</button>
+    {{- end}}
     <form id="account-delete" hx-post="/accounts/{{.Account.ID}}/delete" hx-target="#account" hx-swap="outerHTML">{{template "account-from" .Account}}</form>
     <button type="button" class="btn btn-error btn-outline" command="show-modal" commandfor="dialog-delete">削除</button>
   </div>
+  {{- if .CanInvite}}
+  {{template "confirm" (dict "ID" "dialog-invite" "Title" "招待のやり直し" "Form" "account-invite" "Label" "やり直す" "Class" "btn-warning"
+    "Message" (printf "アカウント %s の招待をやり直します。今のパスワード・確認コード・ログイン中のセッション・前の招待は全部消え、新しい招待のリンクで登録し直すまでログインできなくなります。よろしいですか？" .Account.Email))}}
+  {{- end}}
   {{- if not .Account.Disabled}}
   {{template "confirm" (dict "ID" "dialog-disable" "Title" "アカウントの無効化" "Form" "account-disable" "Label" "無効にする" "Class" "btn-warning"
     "Message" (printf "アカウント %s を無効にします。次の要求から、この利用者は画面を使えなくなります。よろしいですか？" .Account.Email))}}
