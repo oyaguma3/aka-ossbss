@@ -213,14 +213,25 @@ func serve(ctx context.Context) error {
 		bill.Wait()
 	}()
 
-	h, err := web.New(web.Options{Log: log, Version: version, DB: d, Identifier: ident, Provisioner: pv,
+	// 顧客の入口（設計概要 §5.2）。OSSBSS_LOGIN_ORIGIN を設定したときだけ開く。
+	var loginOpts *web.LoginOptions
+	if cfg.LoginEnabled() {
+		loginOpts = &web.LoginOptions{Origin: cfg.LoginOrigin, SessionIdle: cfg.LoginSessionIdle, SessionMax: cfg.LoginSessionMax}
+		log.Info("customer entrance", "origin", cfg.LoginOrigin, "addr", cfg.LoginAddr,
+			"session_idle", cfg.LoginSessionIdle.String(), "session_max", cfg.LoginSessionMax.String())
+	}
+	h, err := web.New(web.Options{Log: log, Version: version, DB: d, Identifier: ident, Login: loginOpts, Provisioner: pv,
 		AuditFiles: auditFiles, InitialAdminEmail: cfg.InitialAdminEmail, KEK: key, Jobs: jobs, Reconciler: rec, Charging: bill, Radsec: d, RadsecLoop: loop, EdgeCapacity: cfg.EdgeCapacityDefault})
 	if err != nil {
 		return err
 	}
-	return server.Run(ctx, server.Options{Addr: cfg.Addr, Handler: h.Routes(), Log: log,
-		// 画面の 1 回の要求で aka-provisioner を何度か呼ぶ（両側の操作、結果の読み直し、RadSec の発行と失効）ので、呼び出しの上限より十分に長くする。
-		WriteTimeout: max(90*time.Second, 4*cfg.Provisioner.Timeout+30*time.Second, 4*cmp.Or(cfg.Provisioner.RadsecTimeout, 35*time.Second)+30*time.Second)})
+	// 画面の 1 回の要求で aka-provisioner を何度か呼ぶ（両側の操作、結果の読み直し、RadSec の発行と失効）ので、呼び出しの上限より十分に長くする。
+	writeTimeout := max(90*time.Second, 4*cfg.Provisioner.Timeout+30*time.Second, 4*cmp.Or(cfg.Provisioner.RadsecTimeout, 35*time.Second)+30*time.Second)
+	servers := []server.Options{{Addr: cfg.Addr, Handler: h.Routes(), Log: log, WriteTimeout: writeTimeout}}
+	if cfg.LoginEnabled() {
+		servers = append(servers, server.Options{Addr: cfg.LoginAddr, Handler: h.LoginRoutes(), Log: log, WriteTimeout: writeTimeout})
+	}
+	return server.RunAll(ctx, servers...)
 }
 
 // auditRetentionDays は監査ログの日ごとのファイルを持つ日数（ほかのノードと同じ。PostgreSQL の監査ログは 13 か月）。
@@ -254,6 +265,15 @@ func newScheduler(cfg config.Config, log *slog.Logger, d *db.DB, jobs *bulk.Runn
 			return fmt.Sprintf("確定しないジョブを %d 件取り消しました。", n), err
 		}},
 		{Name: "audit-files", Every: time.Hour, Run: func(context.Context) (string, error) { return "", files.Maintain(time.Now()) }},
+		// 期限の切れた顧客の入口のセッションと途中の状態を消す（設計概要 §5.9）。顧客の入口を開いていなければ、消すものはない。
+		{Name: "login-sweep", Every: time.Hour, Run: func(ctx context.Context) (string, error) {
+			now := time.Now()
+			sessions, flows, err := d.SweepLogin(ctx, now, now.Add(-cmp.Or(cfg.LoginSessionIdle, time.Hour)))
+			if sessions+flows == 0 {
+				return "", err
+			}
+			return fmt.Sprintf("期限の切れたセッションを %d 件、途中の状態を %d 件消しました。", sessions, flows), err
+		}},
 	}})
 }
 

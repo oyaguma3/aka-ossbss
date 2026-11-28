@@ -59,6 +59,9 @@ type fakeDB struct {
 	files          []db.ChargingFile
 	pgpKeys        []db.PGPKey
 	usageFailures  []db.UsageImportFailure
+	// 顧客の入口のセッション（login_test.go）。
+	loginSessions map[string]*fakeLoginSession
+	loginTouches  int
 }
 
 func newFakeDB() *fakeDB {

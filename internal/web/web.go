@@ -32,6 +32,10 @@ type DB interface {
 	Ping(ctx context.Context) error
 	SchemaVersion(ctx context.Context) (int, error)
 	AccountByEmail(ctx context.Context, email string) (db.Account, error)
+	// 顧客の入口のセッション（設計概要 §5.6）。
+	LoginSessionByToken(ctx context.Context, tokenHash []byte) (db.LoginSession, db.Account, error)
+	TouchLoginSession(ctx context.Context, id int64, now time.Time) error
+	DeleteLoginSession(ctx context.Context, id int64) error
 	Tenants(ctx context.Context) ([]db.Tenant, error)
 	Subscriber(ctx context.Context, imsi string) (db.Entry, error)
 	ListSubscribers(ctx context.Context, f db.SubscriberFilter, after string, limit int) ([]db.Entry, error)
@@ -158,8 +162,10 @@ type Handler struct {
 	log     *slog.Logger
 	version string
 	db      DB
-	ident   auth.Identifier
-	pv      Provisioner
+	// ident は運用の入口の利用者の決め方（Access の JWT か開発用の設定）。login は顧客の入口の設定（開かなければ nil）。
+	ident auth.Identifier
+	login *login
+	pv    Provisioner
 	// ops は加入者の操作の手順、rec は監査ログ。
 	ops *ledger.Ops
 	rec *audit.Recorder
@@ -186,8 +192,11 @@ type Options struct {
 	// Version は画面のフッターに出すバージョン。
 	Version string
 	DB      DB
-	// Identifier は要求から利用者を決める（Cloudflare Access の JWT、または開発用の設定）。
+	// Identifier は運用の入口で要求から利用者を決める（Cloudflare Access の JWT、または開発用の設定）。
 	Identifier auth.Identifier
+	// Login は顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口。設計概要 §5.2）の設定。
+	// nil なら顧客の入口を開かず、テナントの利用者も運用の入口から入る（v1.0.0 と同じ動き）。
+	Login *LoginOptions
 	// Provisioner は aka-provisioner のクライアント。
 	Provisioner Provisioner
 	// AuditFiles は監査ログの日ごとのファイル（OSSBSS_AUDIT_DIR。nil なら書かない）。
@@ -218,6 +227,11 @@ func New(opts Options) (*Handler, error) {
 		ops: &ledger.Ops{DB: opts.DB, PV: opts.Provisioner, Log: opts.Log}, rec: &audit.Recorder{DB: opts.DB, Files: opts.AuditFiles, Log: opts.Log},
 		kek: opts.KEK, jobs: opts.Jobs, reconciler: opts.Reconciler, charging: opts.Charging, radsec: opts.Radsec, radsecLoop: opts.RadsecLoop, edgeCapacity: cmp.Or(opts.EdgeCapacity, defaultEdgeCapacity), initialAdmin: authz.NormalizeEmail(opts.InitialAdminEmail)}
 	var err error
+	if opts.Login != nil {
+		if h.login, err = newLogin(*opts.Login); err != nil {
+			return nil, err
+		}
+	}
 	if h.pages, err = parsePages(); err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
@@ -227,9 +241,40 @@ func New(opts Options) (*Handler, error) {
 	return h, nil
 }
 
-// Routes はルーティングとミドルウェアを組み立てた http.Handler を返す。
-func (h *Handler) Routes() http.Handler {
+// Routes は運用の入口（Cloudflare Access の JWT で利用者を決める）の http.Handler を返す。
+func (h *Handler) Routes() http.Handler { return h.routes(entranceOps) }
+
+// LoginRoutes は顧客の入口（セッションのクッキーで利用者を決める）の http.Handler を返す。
+// 顧客の入口を開かない（Options.Login が nil）ときは nil。
+func (h *Handler) LoginRoutes() http.Handler {
+	if h.login == nil {
+		return nil
+	}
+	return h.routes(entranceCustomer)
+}
+
+// routes は入口のルーティングとミドルウェアを組み立てる。画面のルートは 2 つの入口で同じで、違うのは利用者の決め方と、
+// 顧客の入口にだけあるログインの口（設計概要 §5.2）。
+func (h *Handler) routes(e entrance) http.Handler {
 	mux := http.NewServeMux()
+	h.register(mux)
+	authenticate := h.authenticate
+	if e == entranceCustomer {
+		mux.HandleFunc("GET /login", h.loginPage)
+		mux.HandleFunc("POST /login", h.loginSubmit)
+		mux.HandleFunc("POST /logout", h.logout)
+		authenticate = h.authenticateSession
+	}
+	cop := http.NewCrossOriginProtection()
+	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.log.Warn("cross-origin request rejected", "method", r.Method, "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+		h.renderError(w, r, http.StatusForbidden, "この操作は受け付けられません。画面を開き直してから操作してください。")
+	}))
+	return withEntrance(e, h.accessLog(securityHeaders(cop.Handler(authenticate(mux)))))
+}
+
+// register は 2 つの入口に共通の画面のルートを足す。
+func (h *Handler) register(mux *http.ServeMux) {
 	mux.Handle("GET /static/", h.static)
 	mux.HandleFunc("GET /healthz", h.healthz)
 	mux.HandleFunc("GET /{$}", h.home)
@@ -343,13 +388,6 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /audit", h.auditList)
 	mux.HandleFunc("GET /audit/{source}", h.downstreamAudit)
 	mux.HandleFunc("/", h.notFound)
-
-	cop := http.NewCrossOriginProtection()
-	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.log.Warn("cross-origin request rejected", "method", r.Method, "path", r.URL.Path, "origin", r.Header.Get("Origin"))
-		h.renderError(w, r, http.StatusForbidden, "この操作は受け付けられません。画面を開き直してから操作してください。")
-	}))
-	return h.accessLog(securityHeaders(cop.Handler(h.authenticate(mux))))
 }
 
 // healthz は DB に接続できれば 200 を返す（compose の healthcheck などに使う。認証の対象外）。

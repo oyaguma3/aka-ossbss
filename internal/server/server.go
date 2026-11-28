@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -40,6 +41,23 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("listen %s: %w", opts.Addr, err)
 	}
 	return serve(ctx, ln, opts)
+}
+
+// RunAll は複数のリスナー（運用の入口と顧客の入口）を起動し、ctx が終了するかどれかが失敗するまで待つ。
+// どれかが終わったら残りも止める。
+func RunAll(ctx context.Context, all ...Options) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make([]error, len(all))
+	var wg sync.WaitGroup
+	for i, opts := range all {
+		wg.Go(func() {
+			errs[i] = Run(ctx, opts)
+			cancel()
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func serve(ctx context.Context, ln net.Listener, opts Options) error {

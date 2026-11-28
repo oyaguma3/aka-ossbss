@@ -31,7 +31,9 @@
       {{- if .TenantName}}<span class="badge badge-outline">{{.TenantName}}</span>{{end}}
     </div>
     {{- end}}
-    {{- if and .User .LogoutURL}}
+    {{- if and .User .LogoutPost}}
+    <form method="post" action="/logout"><button type="submit" class="btn btn-ghost btn-sm">ログアウト</button></form>
+    {{- else if and .User .LogoutURL}}
     <a href="{{.LogoutURL}}" class="btn btn-ghost btn-sm">ログアウト</a>
     {{- end}}
   </header>

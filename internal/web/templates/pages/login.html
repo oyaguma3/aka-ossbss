@@ -1,0 +1,25 @@
+{{define "content" -}}
+{{with .Data -}}
+<div class="card bg-base-100 shadow max-w-md mx-auto">
+  <div class="card-body">
+    <h1 class="card-title">ログイン</h1>
+    {{- with .Notice}}<div role="status" class="alert alert-info mb-2"><span>{{.}}</span></div>{{end}}
+    {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
+    <form method="post" action="/login" class="flex flex-col gap-2">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">メールアドレス</legend>
+        <input type="email" name="email" value="{{.Email}}" class="input w-full" autocomplete="username" maxlength="64" required autofocus>
+      </fieldset>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">パスワード</legend>
+        <input type="password" name="password" class="input w-full" autocomplete="current-password" maxlength="128" required>
+      </fieldset>
+      <div class="card-actions justify-end mt-2">
+        <button type="submit" class="btn btn-primary">ログイン</button>
+      </div>
+    </form>
+  </div>
+</div>
+{{- end}}
+{{- end}}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oyaguma3/aka-ossbss/internal/access"
+	"github.com/oyaguma3/aka-ossbss/internal/auth"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
 	"github.com/oyaguma3/aka-ossbss/internal/provisioner"
 	"github.com/oyaguma3/aka-ossbss/internal/trace"
@@ -61,6 +62,43 @@ type reqInfo struct {
 
 type reqInfoKey struct{}
 
+// entrance は入口（設計概要 §5.2）。
+type entrance int
+
+const (
+	// entranceOps は運用の入口（運用担当とシステム管理者。Cloudflare Access）。
+	entranceOps entrance = iota
+	// entranceCustomer は顧客の入口（テナントの利用者。aka-ossbss のログイン）。
+	entranceCustomer
+)
+
+type entranceKey struct{}
+
+// withEntrance は、要求がどの入口から来たかをコンテキストに入れる（いちばん外側に置く）。
+func withEntrance(e entrance, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), entranceKey{}, e)))
+	})
+}
+
+// entranceOf は要求の入口を返す（入っていなければ運用の入口）。
+func entranceOf(ctx context.Context) entrance {
+	e, _ := ctx.Value(entranceKey{}).(entrance)
+	return e
+}
+
+// clientIP は要求の接続元の IP アドレスを返す（ログ、監査ログ、セッションの記録に使う）。
+// 顧客の入口も cloudflared からだけ届くので Cf-Connecting-IP を使う（手元の確かめ用の http://localhost の origin では、接続元のアドレス）。
+func (h *Handler) clientIP(r *http.Request) string {
+	if entranceOf(r.Context()) != entranceCustomer {
+		return h.ident.ClientIP(r)
+	}
+	if h.login.secure {
+		return auth.CloudflareIP(r)
+	}
+	return auth.RemoteIP(r)
+}
+
 // accessLog はリクエストごとにアクセスログを出す。静的ファイルと /healthz（compose の healthcheck が定期的に呼ぶ）は
 // debug レベルにする。クエリ文字列は出さない（検索条件などを残さないため）。
 // リクエストごとにトレースID を採番してコンテキストに入れる。provisioner の呼び出しに X-Trace-ID で渡るので、
@@ -83,7 +121,7 @@ func (h *Handler) accessLog(next http.Handler) http.Handler {
 			"path", r.URL.Path,
 			"status", cmp.Or(rec.status, http.StatusOK),
 			"duration_ms", time.Since(start).Milliseconds(),
-			"remote", h.ident.ClientIP(r),
+			"remote", h.clientIP(r),
 			"user", info.email,
 			"trace_id", traceID,
 		)
@@ -101,9 +139,9 @@ func userFrom(ctx context.Context) db.Account {
 // isPublic は認証の対象外のパス（静的ファイルと /healthz）か。
 func isPublic(path string) bool { return strings.HasPrefix(path, "/static/") || path == "/healthz" }
 
-// authenticate は要求の利用者を決め、DB のアカウントを引いてコンテキストに入れる（設計概要 §5.3）。
+// authenticate は運用の入口で要求の利用者を決め、DB のアカウントを引いてコンテキストに入れる（設計概要 §5.2）。
 // JWT がない・検証できなければ 401、アカウントがない・無効なら 403、公開鍵や DB を使えなければ 503 を返す。
-// サーバー側のセッションは持たず、要求のたびに確かめる。
+// サーバー側のセッションは持たず、要求のたびに確かめる。顧客の入口を開いているときは、テナントの利用者（A・B）を 403 で断る。
 func (h *Handler) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isPublic(r.URL.Path) {
@@ -139,8 +177,20 @@ func (h *Handler) authenticate(next http.Handler) http.Handler {
 			h.renderError(w, r, http.StatusServiceUnavailable, "データベースに接続できません。しばらくしてから開き直してください。")
 			return
 		}
-		// provisioner には、利用者のメールアドレスを操作者（X-Operator-Id）として渡す（設計概要 §15 の 6）。
-		ctx = provisioner.WithOperator(context.WithValue(r.Context(), userKey{}, u), u.Email)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		if h.login != nil && u.Role.TenantScoped() {
+			// 入口と役割の組は固定（設計概要 §5.2。LI1-4）。JWT が正しくても、テナントの利用者は顧客の入口から入る。
+			h.log.Warn("tenant user on the operations entrance", "email", email, "role", string(u.Role))
+			h.render(w, r, http.StatusForbidden, "error", http.StatusText(http.StatusForbidden), errorData{Status: http.StatusForbidden,
+				Message: "このアドレスは運用担当とシステム管理者用です。テナントの利用者は " + h.login.origin + " からログインしてください。",
+				Relogin: true, OutsideLink: h.login.origin + "/login", OutsideLabel: "ログインの画面へ"})
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), u)))
 	})
+}
+
+// withUser は、認証した利用者をコンテキストに入れる。
+// provisioner には、利用者のメールアドレスを操作者（X-Operator-Id）として渡す（設計概要 §15 の 6）。
+func withUser(ctx context.Context, u db.Account) context.Context {
+	return provisioner.WithOperator(context.WithValue(ctx, userKey{}, u), u.Email)
 }

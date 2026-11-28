@@ -259,7 +259,7 @@ func (h *Handler) record(r *http.Request, action, target string, tenant int64, d
 // recordEntry は監査ログを書く（操作者・トレースID・接続元は要求から入れる）。
 func (h *Handler) recordEntry(r *http.Request, e db.AuditEntry) {
 	u := userFrom(r.Context())
-	e.ActorEmail, e.ActorRole, e.TraceID, e.Remote = u.Email, u.Role, trace.From(r.Context()), h.ident.ClientIP(r)
+	e.ActorEmail, e.ActorRole, e.TraceID, e.Remote = u.Email, u.Role, trace.From(r.Context()), h.clientIP(r)
 	h.rec.Record(r.Context(), e)
 }
 

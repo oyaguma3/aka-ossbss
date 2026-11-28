@@ -102,6 +102,8 @@ func scheduleNameLabel(s string) string {
 		return "確定しないジョブの取り消し"
 	case "audit-files":
 		return "監査ログのファイルの整理"
+	case "login-sweep":
+		return "期限の切れたログインのセッションの整理"
 	case charging.JobUsageImport:
 		return "利用の集計の取り込み"
 	case charging.JobClose:

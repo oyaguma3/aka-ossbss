@@ -1,4 +1,5 @@
-// Package auth は、要求から利用者のメールアドレスを決める（設計概要 §5）。
+// Package auth は、運用の入口で要求から利用者のメールアドレスを決める（設計概要 §5.2）。
+// 顧客の入口（テナントの利用者）は、セッションのクッキーで決める（internal/web の authenticateSession）。
 //
 // 本番では Cloudflare Access の JWT（ヘッダー Cf-Access-Jwt-Assertion）を検証し、そのメールアドレスを使う。
 // 開発用の設定（OSSBSS_DEV_USER_EMAIL。ループバックで待ち受けるときだけ）では、決まったメールアドレスを使う。
@@ -46,11 +47,15 @@ func (a accessIdentifier) Identify(r *http.Request) (string, error) {
 
 // ClientIP は Cf-Connecting-IP（Cloudflare が付ける、利用者の接続元）を返す。aka-ossbss はポートを公開せず、
 // 要求は cloudflared からだけ届く（接続元のアドレスは cloudflared のもの）ので、Cloudflare の値を使う（設計概要 §17.2）。
-func (accessIdentifier) ClientIP(r *http.Request) string {
+func (accessIdentifier) ClientIP(r *http.Request) string { return CloudflareIP(r) }
+
+// CloudflareIP は Cf-Connecting-IP（Cloudflare が付ける、利用者の接続元）を返す。なければ接続元のアドレス。
+// 要求が cloudflared からだけ届く待ち受け（運用の入口と顧客の入口）で使う。
+func CloudflareIP(r *http.Request) string {
 	if ip, err := netip.ParseAddr(r.Header.Get("Cf-Connecting-IP")); err == nil {
 		return ip.String()
 	}
-	return remoteIP(r)
+	return RemoteIP(r)
 }
 
 func (accessIdentifier) Dev() bool { return false }
@@ -63,11 +68,12 @@ type devIdentifier struct{ email string }
 func (d devIdentifier) Identify(*http.Request) (string, error) { return d.email, nil }
 
 // ClientIP は接続元のアドレスを返す（開発用の設定では Cloudflare を通らないので、ヘッダーは信用しない）。
-func (devIdentifier) ClientIP(r *http.Request) string { return remoteIP(r) }
+func (devIdentifier) ClientIP(r *http.Request) string { return RemoteIP(r) }
 
 func (devIdentifier) Dev() bool { return true }
 
-func remoteIP(r *http.Request) string {
+// RemoteIP は要求の接続元のアドレス（ヘッダーを見ない）を返す。
+func RemoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

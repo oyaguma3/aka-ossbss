@@ -86,6 +86,7 @@ var auditActions = []struct{ Action, Label string }{
 	{auditAccountDisable, "アカウントの無効化"},
 	{auditAccountEnable, "アカウントの有効化"},
 	{auditAccountDelete, "アカウントの削除"},
+	{auditLoginLogout, "ログアウト"},
 	{audit.ActionJobCreate, "ジョブの登録（検証）"},
 	{audit.ActionJobStart, "ジョブの開始"},
 	{audit.ActionJobFinish, "ジョブの完了"},

@@ -55,7 +55,19 @@ type Config struct {
 	// DevUserEmail は開発用の設定（運用ガイド 4 章）。JWT の検証の代わりに、このメールアドレスの利用者として動かす。
 	// Addr がループバックのときだけ使え、Access の設定とは同時に使えない。
 	DevUserEmail string
+
+	// LoginOrigin は顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口。設計概要 §5.2）の、外から見える origin
+	// （https://<顧客用のホスト名>。正規化したもの）。空なら顧客の入口を開かず、テナントの利用者も Addr の入口から Access で入る。
+	// LoginAddr は顧客の入口の待ち受けアドレス（cloudflared からだけ受ける）。
+	LoginOrigin string
+	LoginAddr   string
+	// LoginSessionIdle と LoginSessionMax は、顧客の入口のセッションの無操作の期限と絶対の期限（設計概要 §5.6）。
+	LoginSessionIdle time.Duration
+	LoginSessionMax  time.Duration
 }
+
+// LoginEnabled は顧客の入口を開くか。
+func (c Config) LoginEnabled() bool { return c.LoginOrigin != "" }
 
 // DevMode は開発用の設定で動くか。
 func (c Config) DevMode() bool { return c.DevUserEmail != "" }
@@ -198,6 +210,7 @@ func Load() (Config, error) {
 		errs = append(errs, errors.New("OSSBSS_DB_PASSWORD is not set"))
 	}
 	errs = append(errs, c.loadAuth()...)
+	errs = append(errs, c.loadLogin()...)
 	return c, errors.Join(errs...)
 }
 
@@ -256,4 +269,69 @@ func isLoopback(host string) bool {
 	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.IsLoopback()
+}
+
+// loadLogin は顧客の入口の設定を読む（設計概要 §5.10）。OSSBSS_LOGIN_ORIGIN がなければ、ほかの項目は見ない。
+func (c *Config) loadLogin() []error {
+	raw := strings.TrimSpace(os.Getenv("OSSBSS_LOGIN_ORIGIN"))
+	if raw == "" {
+		return nil
+	}
+	var errs []error
+	c.LoginAddr = cmp.Or(os.Getenv("OSSBSS_LOGIN_ADDR"), ":8447")
+	host, port, err := net.SplitHostPort(c.LoginAddr)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("OSSBSS_LOGIN_ADDR: %w", err))
+	} else if _, opsPort, err := net.SplitHostPort(c.Addr); err == nil && port == opsPort {
+		errs = append(errs, fmt.Errorf("OSSBSS_LOGIN_ADDR: must use a different port from OSSBSS_ADDR (both are %s)", port))
+	}
+
+	// origin はパスキーの結び付き先（RP ID）とクッキーの範囲になるので、形を厳しく確かめる。
+	u, perr := url.Parse(raw)
+	switch {
+	case perr != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
+		errs = append(errs, errors.New("OSSBSS_LOGIN_ORIGIN: must be an origin such as https://portal.example.com (scheme and host only)"))
+	case u.Scheme == "https" && hostnamePattern.MatchString(strings.ToLower(u.Hostname())) && !isIP(u.Hostname()):
+		c.LoginOrigin = "https://" + strings.ToLower(u.Hostname())
+		if p := u.Port(); p != "" && p != "443" {
+			c.LoginOrigin += ":" + p
+		}
+	case u.Scheme == "http" && strings.ToLower(u.Hostname()) == "localhost":
+		// 手元の確かめ用。他のホストから届かない待ち受けでだけ受ける。
+		if err == nil && !isLoopback(host) {
+			errs = append(errs, fmt.Errorf("OSSBSS_LOGIN_ORIGIN: an http://localhost origin can be used only when OSSBSS_LOGIN_ADDR is a loopback address (got %q)", c.LoginAddr))
+		}
+		c.LoginOrigin = "http://localhost"
+		if p := u.Port(); p != "" && p != "80" {
+			c.LoginOrigin += ":" + p
+		}
+	default:
+		errs = append(errs, errors.New("OSSBSS_LOGIN_ORIGIN: must be https://<host name> (an IP address cannot be used; http is accepted only for localhost)"))
+	}
+
+	c.LoginSessionIdle, c.LoginSessionMax = time.Hour, 12*time.Hour
+	if v := os.Getenv("OSSBSS_LOGIN_SESSION_IDLE"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute || d > 24*time.Hour {
+			errs = append(errs, errors.New("OSSBSS_LOGIN_SESSION_IDLE: must be a duration between 1m and 24h (e.g. 1h)"))
+		}
+		c.LoginSessionIdle = d
+	}
+	if v := os.Getenv("OSSBSS_LOGIN_SESSION_MAX"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 5*time.Minute || d > 7*24*time.Hour {
+			errs = append(errs, errors.New("OSSBSS_LOGIN_SESSION_MAX: must be a duration between 5m and 168h (e.g. 12h)"))
+		}
+		c.LoginSessionMax = d
+	}
+	if len(errs) == 0 && c.LoginSessionIdle > c.LoginSessionMax {
+		errs = append(errs, errors.New("OSSBSS_LOGIN_SESSION_IDLE: must not be longer than OSSBSS_LOGIN_SESSION_MAX"))
+	}
+	return errs
+}
+
+// isIP は、ホストが IP アドレスか（数字と点だけの名前は hostnamePattern に合うので、別に確かめる）。
+func isIP(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
 }

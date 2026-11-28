@@ -124,8 +124,10 @@ type pageData struct {
 	User *db.Account
 	// Dev は開発用の設定で動いているか。
 	Dev bool
-	// LogoutURL はログアウトのリンク（Cloudflare Access のログアウト。開発用の設定では空）。
-	LogoutURL string
+	// LogoutURL はログアウトのリンク（運用の入口の Cloudflare Access のログアウト。開発用の設定では空）。
+	// LogoutPost は、ログアウトを POST /logout のボタンで出すか（顧客の入口）。
+	LogoutURL  string
+	LogoutPost bool
 	// Section はナビゲーションで強調する項目（パスの最初の要素。例 subscribers）。
 	Section string
 	// Nav は利用者の役割で出すナビゲーションの項目。
@@ -197,8 +199,13 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 
 // pageData はレイアウトに渡す値を作る。
 func (h *Handler) pageData(r *http.Request, title string, data any) pageData {
-	pd := pageData{Title: title, Version: h.version, Dev: h.ident.Dev(), Data: data}
-	if !pd.Dev {
+	pd := pageData{Title: title, Version: h.version, Data: data}
+	switch {
+	case entranceOf(r.Context()) == entranceCustomer:
+		pd.LogoutPost = true
+	case h.ident.Dev():
+		pd.Dev = true
+	default:
 		pd.LogoutURL = accessLogoutURL
 	}
 	if u := userFrom(r.Context()); u.Email != "" {
@@ -264,6 +271,8 @@ type errorData struct {
 	Relogin bool
 	// Link と LinkLabel は案内のリンク（一覧へ戻るなど。空なら出さない）。
 	Link, LinkLabel string
+	// OutsideLink と OutsideLabel は、利用者を確かめられなかった画面にも出すリンク（ログインの画面へ、など）。
+	OutsideLink, OutsideLabel string
 }
 
 // renderError はエラーの画面を返す。

@@ -205,3 +205,93 @@ func TestReconcileSettings(t *testing.T) {
 		t.Error("OSSBSS_RECONCILE_MAX_FIXES=0 was accepted")
 	}
 }
+
+// TestLoadLogin は顧客の入口の設定（設計概要 §5.10）を確かめる。
+func TestLoadLogin(t *testing.T) {
+	t.Run("off by default", func(t *testing.T) {
+		setAccess(t)
+		// origin がなければ、ほかの項目は見ない（誤っていても起動する）。
+		t.Setenv("OSSBSS_LOGIN_SESSION_IDLE", "bogus")
+		c, err := Load()
+		if err != nil || c.LoginEnabled() || c.LoginOrigin != "" {
+			t.Errorf("login = %q %q, %v", c.LoginOrigin, c.LoginAddr, err)
+		}
+	})
+	t.Run("defaults", func(t *testing.T) {
+		setAccess(t)
+		t.Setenv("OSSBSS_LOGIN_ORIGIN", " HTTPS://Portal.Example.com/ ")
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.LoginEnabled() || c.LoginOrigin != "https://portal.example.com" || c.LoginAddr != ":8447" ||
+			c.LoginSessionIdle != time.Hour || c.LoginSessionMax != 12*time.Hour {
+			t.Errorf("login = %q %q %v %v", c.LoginOrigin, c.LoginAddr, c.LoginSessionIdle, c.LoginSessionMax)
+		}
+	})
+	t.Run("values", func(t *testing.T) {
+		setAccess(t)
+		for k, v := range map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com:8443", "OSSBSS_LOGIN_ADDR": "0.0.0.0:9000",
+			"OSSBSS_LOGIN_SESSION_IDLE": "15m", "OSSBSS_LOGIN_SESSION_MAX": "8h"} {
+			t.Setenv(k, v)
+		}
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.LoginOrigin != "https://portal.example.com:8443" || c.LoginAddr != "0.0.0.0:9000" ||
+			c.LoginSessionIdle != 15*time.Minute || c.LoginSessionMax != 8*time.Hour {
+			t.Errorf("login = %q %q %v %v", c.LoginOrigin, c.LoginAddr, c.LoginSessionIdle, c.LoginSessionMax)
+		}
+	})
+	t.Run("default port is dropped", func(t *testing.T) {
+		setAccess(t)
+		t.Setenv("OSSBSS_LOGIN_ORIGIN", "https://portal.example.com:443")
+		if c, err := Load(); err != nil || c.LoginOrigin != "https://portal.example.com" {
+			t.Errorf("origin = %q, %v", c.LoginOrigin, err)
+		}
+	})
+	t.Run("localhost for development", func(t *testing.T) {
+		t.Setenv("OSSBSS_DB_PASSWORD", "pw")
+		t.Setenv("OSSBSS_INITIAL_ADMIN_EMAIL", "root@example.com")
+		t.Setenv("OSSBSS_DEV_USER_EMAIL", "root@example.com")
+		t.Setenv("OSSBSS_ADDR", "127.0.0.1:18446")
+		t.Setenv("OSSBSS_LOGIN_ORIGIN", "http://localhost:18447")
+		t.Setenv("OSSBSS_LOGIN_ADDR", "127.0.0.1:18447")
+		if c, err := Load(); err != nil || c.LoginOrigin != "http://localhost:18447" {
+			t.Errorf("origin = %q, %v", c.LoginOrigin, err)
+		}
+		// ループバックでない待ち受けでは受けない。
+		t.Setenv("OSSBSS_LOGIN_ADDR", ":18447")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Errorf("non-loopback: %v", err)
+		}
+	})
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"http":            {map[string]string{"OSSBSS_LOGIN_ORIGIN": "http://portal.example.com"}, "OSSBSS_LOGIN_ORIGIN"},
+		"ip address":      {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://203.0.113.10"}, "OSSBSS_LOGIN_ORIGIN"},
+		"single label":    {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal"}, "OSSBSS_LOGIN_ORIGIN"},
+		"path":            {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com/login"}, "scheme and host only"},
+		"query":           {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com?x=1"}, "scheme and host only"},
+		"userinfo":        {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://u@portal.example.com"}, "scheme and host only"},
+		"no scheme":       {map[string]string{"OSSBSS_LOGIN_ORIGIN": "portal.example.com"}, "OSSBSS_LOGIN_ORIGIN"},
+		"same port":       {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ADDR": ":8446"}, "different port"},
+		"bad addr":        {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_ADDR": "8447"}, "OSSBSS_LOGIN_ADDR"},
+		"idle too short":  {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_IDLE": "10s"}, "OSSBSS_LOGIN_SESSION_IDLE"},
+		"max too long":    {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_MAX": "1000h"}, "OSSBSS_LOGIN_SESSION_MAX"},
+		"idle beyond max": {map[string]string{"OSSBSS_LOGIN_ORIGIN": "https://portal.example.com", "OSSBSS_LOGIN_SESSION_IDLE": "2h", "OSSBSS_LOGIN_SESSION_MAX": "1h"}, "must not be longer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setAccess(t)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
