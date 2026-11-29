@@ -1,0 +1,116 @@
+{{define "content" -}}
+{{with .Data -}}
+<h1 class="text-2xl font-bold mb-4">自分のログインの設定</h1>
+{{template "alerts" (dict "Message" .Message "Error" .Error)}}
+{{- with .Signal}}<span data-passkey-signal="{{.}}" hidden></span>{{end}}
+<p class="text-sm text-base-content/70 mb-4"><strong>{{.Account.Email}}</strong> のログインの方法とセッションです。パスワード・確認コード・パスキーを変えるときは、はじめに本人の確認をし直します（10 分の間は続けて操作できます）。</p>
+
+<div class="card bg-base-100 shadow mb-6">
+  <div class="card-body">
+    <h2 class="card-title">パスワードと確認コード</h2>
+    {{- if .HasPassword}}
+    <p class="text-sm">登録済みです。ログインのときに、パスワードと認証アプリの確認コードの両方を使います。</p>
+    <div class="flex flex-wrap gap-2">
+      <a href="/me/password" class="btn btn-sm">パスワードを変える</a>
+      <a href="/me/totp" class="btn btn-sm">確認コードを付け直す</a>
+      {{- if .CanRemovePassword}}
+      <form id="me-password-remove" method="post" action="/me/password/remove"></form>
+      <button type="button" class="btn btn-sm btn-error btn-outline" command="show-modal" commandfor="dialog-password-remove">削除する</button>
+      {{- end}}
+    </div>
+    {{- if not .CanRemovePassword}}<p class="text-xs text-base-content/60">ほかのログインの方法（パスキー）がないので、削除はできません。</p>{{end}}
+    {{- if .CanRemovePassword}}
+    {{template "confirm" (dict "ID" "dialog-password-remove" "Title" "パスワードと確認コードの削除" "Form" "me-password-remove" "Label" "削除する" "Class" "btn-error"
+      "Message" "パスワードと確認コードを削除します。この後はパスキーだけでログインします。ほかの端末のログインは終わります。よろしいですか？")}}
+    {{- end}}
+    {{- else}}
+    <p class="text-sm">登録していません。パスキーを使えない端末からもログインできるようにするときに登録します。</p>
+    <div><a href="/me/password/add" class="btn btn-sm">パスワードと確認コードを登録する</a></div>
+    {{- end}}
+  </div>
+</div>
+
+<div class="card bg-base-100 shadow mb-6">
+  <div class="card-body">
+    <h2 class="card-title">パスキー</h2>
+    {{- if .Passkeys}}
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead><tr><th>名前</th><th>作成</th><th>最後に使った時刻</th><th>種類</th><th></th></tr></thead>
+        <tbody>
+          {{- range .Passkeys}}
+          <tr>
+            <td>
+              <form method="post" action="/me/passkeys/{{.ID}}/rename" class="flex gap-1">
+                <input type="text" name="name" value="{{.Name}}" maxlength="40" required class="input input-sm w-44" aria-label="パスキーの名前">
+                <button type="submit" class="btn btn-sm btn-ghost">名前を変える</button>
+              </form>
+              {{- if .CloneSuspectedAt}}
+              <span class="badge badge-error badge-sm mt-1" title="署名カウンターが戻ったか進みませんでした。パスキーが複製された疑いがあります。">複製の疑い（{{datetime .CloneSuspectedAt}}、{{.CloneSuspectedCount}} 回）</span>
+              {{- end}}
+            </td>
+            <td class="whitespace-nowrap">{{datetime .CreatedAt}}</td>
+            <td class="whitespace-nowrap">{{if .LastUsedAt}}{{datetime .LastUsedAt}}{{else}}-{{end}}</td>
+            <td>{{if .Synced}}同期されています{{else}}この端末だけ{{end}}</td>
+            <td>
+              {{- if $.Data.CanRemovePasskey}}
+              <form id="me-passkey-remove-{{.ID}}" method="post" action="/me/passkeys/{{.ID}}/remove"></form>
+              <button type="button" class="btn btn-sm btn-error btn-outline" command="show-modal" commandfor="dialog-passkey-{{.ID}}">削除</button>
+              {{template "confirm" (dict "ID" (printf "dialog-passkey-%d" .ID) "Title" "パスキーの削除" "Form" (printf "me-passkey-remove-%d" .ID) "Label" "削除する" "Class" "btn-error"
+                "Message" (printf "パスキー「%s」を削除します。ほかの端末のログインは終わります。よろしいですか？" .Name))}}
+              {{- end}}
+            </td>
+          </tr>
+          {{- end}}
+        </tbody>
+      </table>
+    </div>
+    {{- if not .CanRemovePasskey}}<p class="text-xs text-base-content/60">ほかのログインの方法がないので、最後のパスキーは削除できません。</p>{{end}}
+    {{- else}}
+    <p class="text-sm">登録していません。</p>
+    {{- end}}
+    {{- if .CanAddPasskey}}
+    <div data-passkey hidden class="flex flex-col gap-2 mt-2">
+      <div data-passkey-error role="alert" class="alert alert-error" hidden><span></span></div>
+      <form data-passkey-enroll="/me/passkey" class="flex flex-wrap items-end gap-2" autocomplete="off">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">新しいパスキーの名前（任意）</legend>
+          <input type="text" name="name" class="input input-sm w-56" maxlength="40" placeholder="例 仕事の PC">
+        </fieldset>
+        <button type="submit" class="btn btn-sm btn-primary mb-1">パスキーを追加する</button>
+      </form>
+    </div>
+    {{- else}}
+    <p class="text-xs text-base-content/60">パスキーは {{.MaxPasskeys}} 個まで登録できます。</p>
+    {{- end}}
+  </div>
+</div>
+
+<div class="card bg-base-100 shadow mb-6">
+  <div class="card-body">
+    <h2 class="card-title">ログイン中のセッション</h2>
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead><tr><th>ログイン</th><th>最後の操作</th><th>方式</th><th>接続元</th><th>ブラウザー</th><th></th></tr></thead>
+        <tbody>
+          {{- range .Sessions}}
+          <tr>
+            <td class="whitespace-nowrap">{{datetime .CreatedAt}}{{if .Current}} <span class="badge badge-outline badge-sm">この端末</span>{{end}}</td>
+            <td class="whitespace-nowrap">{{datetime .LastSeenAt}}</td>
+            <td>{{if eq .Method "passkey"}}パスキー{{else}}パスワードと確認コード{{end}}</td>
+            <td>{{.Remote}}</td>
+            <td class="max-w-xs truncate" title="{{.UserAgent}}">{{.UserAgent}}</td>
+            <td>{{if not .Current}}<form method="post" action="/me/sessions/{{.ID}}/revoke"><button type="submit" class="btn btn-sm btn-ghost">終える</button></form>{{end}}</td>
+          </tr>
+          {{- end}}
+        </tbody>
+      </table>
+    </div>
+    {{- if gt (len .Sessions) 1}}
+    <form method="post" action="/me/sessions/revoke-others"><button type="submit" class="btn btn-sm">この端末以外を全部終える</button></form>
+    {{- end}}
+  </div>
+</div>
+<script src="{{asset "passkey.js"}}" defer></script>
+{{- end}}
+{{- end}}

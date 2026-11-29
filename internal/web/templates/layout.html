@@ -26,7 +26,11 @@
     {{- end}}
     {{- with .User}}
     <div class="flex items-center gap-2 text-sm">
+      {{- if $.LogoutPost}}
+      <a href="/me" class="hidden sm:inline link link-hover" title="自分のログインの設定">{{.Email}}</a>
+      {{- else}}
       <span class="hidden sm:inline">{{.Email}}</span>
+      {{- end}}
       <span class="badge badge-neutral">{{.Role.Label}}</span>
       {{- if .TenantName}}<span class="badge badge-outline">{{.TenantName}}</span>{{end}}
     </div>

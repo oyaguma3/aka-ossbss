@@ -189,7 +189,18 @@ type enrollData struct {
 	// QR は QR コード（data: の URI）、Secret は手入力用の文字列（確認コードの登録の段だけ）。
 	QR     template.URL
 	Secret string
+	// Page は確認コードの画面の送り先と文言（招待の登録と、自分の画面で使い分ける）。
+	Page totpPage
 }
+
+// totpPage は確認コードの画面の送り先と文言。
+type totpPage struct {
+	Action, Back, BackLabel, Title, Done string
+}
+
+// enrollTOTPPage は、招待からの登録の確認コードの画面。
+var enrollTOTPPage = totpPage{Action: "/enroll/totp", Back: "/enroll", BackLabel: "パスワードからやり直す",
+	Title: "ログインの登録（2 / 2）: 確認コード", Done: "登録が済むと、ログインの画面に移ります。"}
 
 // enrollFlow は、確認コードを確かめるまで持っておく値（パスワードのハッシュと、暗号化した確認コードの秘密の値）。
 type enrollFlow struct {
@@ -260,11 +271,11 @@ func (h *Handler) enrollPassword(w http.ResponseWriter, r *http.Request) {
 	if s.ExpiresAt.Before(expires) {
 		expires = s.ExpiresAt
 	}
-	h.enrollTOTPStep(w, r, u, enrollFlow{Hash: enc, Sealed: sealed, KEKID: h.kek.ID()}, secret, expires, http.StatusOK, "")
+	h.totpStep(w, r, u, enrollFlow{Hash: enc, Sealed: sealed, KEKID: h.kek.ID()}, secret, expires, http.StatusOK, "", enrollTOTPPage)
 }
 
-// enrollTOTPStep は、確かめるまでの値を途中の状態に置き、QR コードと手入力用の文字列の画面を出す。
-func (h *Handler) enrollTOTPStep(w http.ResponseWriter, r *http.Request, u db.Account, f enrollFlow, secret []byte, expires time.Time, status int, msg string) {
+// totpStep は、確かめるまでの値を途中の状態に置き、QR コードと手入力用の文字列の画面を出す。
+func (h *Handler) totpStep(w http.ResponseWriter, r *http.Request, u db.Account, f enrollFlow, secret []byte, expires time.Time, status int, msg string, page totpPage) {
 	data, err := json.Marshal(f)
 	if err != nil {
 		h.renderError(w, r, http.StatusInternalServerError, "内部の誤りが起きました。")
@@ -286,7 +297,7 @@ func (h *Handler) enrollTOTPStep(w http.ResponseWriter, r *http.Request, u db.Ac
 	}
 	http.SetCookie(w, h.login.shortCookie(flowCookie, value, expires.Sub(now)))
 	// QR コードはこのサーバーが作った PNG の data: の URI（外から来た値ではない）。
-	h.render(w, r, status, "enroll_totp", "確認コードの登録", enrollData{Email: u.Email, QR: template.URL(qr), Secret: login.TOTPSecretText(secret), Error: msg})
+	h.render(w, r, status, "enroll_totp", "確認コードの登録", enrollData{Email: u.Email, QR: template.URL(qr), Secret: login.TOTPSecretText(secret), Error: msg, Page: page})
 }
 
 // enrollTOTP は、認証アプリに出た確認コードを 1 つ確かめてから、パスワード＋確認コードを保存する。
@@ -326,8 +337,8 @@ func (h *Handler) enrollTOTP(w http.ResponseWriter, r *http.Request) {
 	step, ok := login.VerifyTOTP(secret, r.PostFormValue("code"), now, 0)
 	if !ok {
 		// 同じ QR コードのまま、やり直せる。
-		h.enrollTOTPStep(w, r, u, f, secret, flow.ExpiresAt, http.StatusUnprocessableEntity,
-			"確認コードが正しくありません。認証アプリに出ている 6 桁の数字を入力してください。")
+		h.totpStep(w, r, u, f, secret, flow.ExpiresAt, http.StatusUnprocessableEntity,
+			"確認コードが正しくありません。認証アプリに出ている 6 桁の数字を入力してください。", enrollTOTPPage)
 		return
 	}
 	ctx, cancel := dbContext(r)

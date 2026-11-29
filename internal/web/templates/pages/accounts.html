@@ -20,7 +20,7 @@
 
   <div class="overflow-x-auto bg-base-100 rounded-box shadow mb-6">
     <table class="table table-sm">
-      <thead><tr><th>メールアドレス</th><th>役割</th><th>テナント</th><th>状態</th><th>作成日時</th><th>作成者</th></tr></thead>
+      <thead><tr><th>メールアドレス</th><th>役割</th><th>テナント</th><th>状態</th>{{if .Login}}<th>ログイン</th>{{end}}<th>作成日時</th><th>作成者</th></tr></thead>
       <tbody>
         {{- range .Rows}}
         <tr>
@@ -32,15 +32,35 @@
           <td>{{.Role.Label}}</td>
           <td>{{or .TenantName "-"}}</td>
           <td>{{if .Disabled}}<span class="badge badge-error badge-sm">無効</span>{{else}}有効{{end}}</td>
+          {{- if $.Login}}
+          <td>{{with .Login}}<span class="badge {{.Badge}} badge-sm">{{.Label}}</span>{{if .CloneSuspected}} <span class="badge badge-error badge-outline badge-sm">複製の疑い</span>{{end}}{{else}}<span class="text-base-content/60 text-xs">Access</span>{{end}}</td>
+          {{- end}}
           <td class="whitespace-nowrap">{{datetime .CreatedAt}}</td>
           <td>{{or .CreatedBy "-"}}</td>
         </tr>
         {{- else}}
-        <tr><td colspan="6" class="text-base-content/60">アカウントはありません。</td></tr>
+        <tr><td colspan="7" class="text-base-content/60">アカウントはありません。</td></tr>
         {{- end}}
       </tbody>
     </table>
   </div>
+  {{- if and .Admin .Locks}}
+  <div class="card bg-base-100 shadow mb-6">
+    <div class="card-body">
+      <h2 class="card-title">締め出し中の接続元</h2>
+      <p class="text-sm text-base-content/70">ログインの失敗が続いた接続元です。時間が経つと自動で明けます。</p>
+      <table class="table table-sm">
+        <thead><tr><th>接続元</th><th>締め出した時刻</th><th>明ける時刻</th><th></th></tr></thead>
+        <tbody>
+          {{- range .Locks}}
+          <tr><td class="font-mono">{{.Subject}}</td><td>{{datetime .LockedAt}}</td><td>{{datetime .Until}}</td>
+            <td><form method="post" action="/accounts/locks/unlock"><input type="hidden" name="subject" value="{{.Subject}}"><button type="submit" class="btn btn-sm">解除する</button></form></td></tr>
+          {{- end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {{- end}}
   {{- if not .Admin}}
   <p class="text-sm text-base-content/60 mb-6">あなたが作成・変更できるのは、このテナントのテナントユーザーだけです。テナント管理者のアカウントは、システム管理者が管理します。</p>
   {{- end}}

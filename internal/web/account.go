@@ -29,6 +29,8 @@ type accountRow struct {
 	Manageable bool
 	// Initial は最初のシステム管理者、Self は利用者自身か。
 	Initial, Self bool
+	// Login はテナントの利用者のログインの状態（顧客の入口を開いているときだけ）。
+	Login *loginView
 }
 
 // accountForm はアカウントの作成の入力。
@@ -50,6 +52,8 @@ type accountsData struct {
 	// Login は、顧客の入口を開いているか（テナントの利用者には招待を出す）。InviteLink は作った直後の招待のリンク（1 度だけ出す）。
 	Login      bool
 	InviteLink string
+	// Locks は今効いている接続元の締め出し（システム管理者だけに出す）。
+	Locks []db.LoginLock
 }
 
 // accountFilter は利用者と絞り込みから、DB のアカウントの絞り込みを作る。
@@ -59,6 +63,7 @@ func accountFilter(f tenantFilter) db.AccountFilter {
 
 // loadAccounts はアカウントの一覧を集める。
 func (h *Handler) loadAccounts(r *http.Request, d *accountsData) (int, string) {
+	d.Login = h.login != nil
 	t, err := h.tenants(r)
 	if err != nil {
 		h.log.Error("tenants", "error", err)
@@ -78,9 +83,23 @@ func (h *Handler) loadAccounts(r *http.Request, d *accountsData) (int, string) {
 		return http.StatusServiceUnavailable, "データベースに接続できません。しばらくしてから開き直してください。"
 	}
 	u := userFrom(r.Context())
+	statuses, err := h.loginStatuses(r, list)
+	if err != nil {
+		h.log.Error("login statuses", "error", err)
+		return http.StatusServiceUnavailable, "データベースに接続できません。しばらくしてから開き直してください。"
+	}
 	for _, a := range list {
 		d.Rows = append(d.Rows, accountRow{Account: a, Manageable: authz.CanManageAccount(u.Actor(), a.Role, a.TenantID),
-			Initial: a.Email == h.initialAdmin, Self: a.Email == u.Email})
+			Initial: a.Email == h.initialAdmin, Self: a.Email == u.Email, Login: statuses[a.ID]})
+	}
+	if h.login != nil && u.Role == authz.SystemAdmin {
+		ctx, cancel := dbContext(r)
+		d.Locks, err = h.db.ActiveLocks(ctx, "remote", h.login.now())
+		cancel()
+		if err != nil {
+			h.log.Error("active locks", "error", err)
+			return http.StatusServiceUnavailable, "データベースに接続できません。しばらくしてから開き直してください。"
+		}
 	}
 	return http.StatusOK, ""
 }
@@ -100,12 +119,15 @@ func (h *Handler) accounts(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("deleted") == "1" {
 		d.Message = "アカウントを削除しました。"
 	}
+	if r.URL.Query().Get("unlocked") == "1" {
+		d.Message = "接続元の締め出しを解除しました。"
+	}
 	h.render(w, r, status, "accounts", "アカウント", d)
 }
 
 // renderAccounts は一覧の画面（htmx では一覧と作成のフォームの部分だけ）を返す。
 func (h *Handler) renderAccounts(w http.ResponseWriter, r *http.Request, status int, d accountsData) {
-	d.Login = h.login != nil
+	d.Login = h.login != nil // 読み込みに失敗した後でも、作成のフォームの案内を合わせる
 	h.renderPart(w, r, status, "accounts", "accounts-section", "アカウント", d)
 }
 
@@ -216,6 +238,9 @@ type accountData struct {
 	// CanInvite は「招待をやり直す」を出すか。InviteLink は出した直後の招待のリンク（1 度だけ出す）。
 	CanInvite  bool
 	InviteLink string
+	// Login はテナントの利用者のログインの状態、Passkeys はそのパスキー（顧客の入口を開いているときだけ）。
+	Login    *loginView
+	Passkeys []db.Passkey
 }
 
 // pathAccountID は URL のアカウントの ID を返す。形式が違えば 404 を返して false。
@@ -281,6 +306,22 @@ func (h *Handler) renderAccount(w http.ResponseWriter, r *http.Request, id int64
 			return
 		}
 		d.Tenants = t
+	}
+	if h.login != nil && a.Role.TenantScoped() {
+		statuses, err := h.loginStatuses(r, []db.Account{a})
+		if err != nil {
+			h.dbUnavailable(w, r, err)
+			return
+		}
+		d.Login = statuses[a.ID]
+		ctx, cancel := dbContext(r)
+		owner, err := h.db.PasskeyOwner(ctx, a.ID)
+		cancel()
+		if err != nil {
+			h.dbUnavailable(w, r, err)
+			return
+		}
+		d.Passkeys = owner.Passkeys
 	}
 	if mutate != nil {
 		mutate(&d)

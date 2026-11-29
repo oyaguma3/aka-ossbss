@@ -2,6 +2,7 @@ package login
 
 import (
 	// ライブラリの型（SessionData、options）は encoding/json（v1）のタグと Marshal の作りで書かれているので、その読み書きだけ v1 を使う。
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -249,6 +250,51 @@ func (p *Passkeys) FinishLogin(c Ceremony, body []byte, lookup func(userHandle [
 		return PasskeyLogin{}, ErrNoUserVerification
 	}
 	return PasskeyLogin{CredentialID: cred.ID, SignCount: parsed.Response.AuthenticatorData.Counter, Flags: uint8(flags)}, nil
+}
+
+// BeginReauth は、ログイン済みの利用者 u の再確認の儀式を始める（その人のパスキーだけを allowCredentials に入れる。LI4-2）。
+func (p *Passkeys) BeginReauth(u PasskeyUser) ([]byte, Ceremony, error) {
+	if len(u.Passkeys) == 0 {
+		return nil, nil, errors.New("passkey: the user has no passkeys")
+	}
+	assertion, session, err := p.wa.BeginLogin(waUser{u}, webauthn.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return nil, nil, fmt.Errorf("passkey: begin reauth: %w", err)
+	}
+	return marshalCeremony(assertion, session)
+}
+
+// FinishReauth は再確認の応答を、u のパスキーで検証する（応答の userHandle が u と違えば断る）。
+func (p *Passkeys) FinishReauth(u PasskeyUser, c Ceremony, body []byte) (PasskeyLogin, error) {
+	session, err := unmarshalCeremony(c)
+	if err != nil {
+		return PasskeyLogin{}, err
+	}
+	if len(session.UserID) == 0 || string(session.UserID) != string(u.Handle) {
+		return PasskeyLogin{}, errors.New("passkey: the ceremony is not a reauthentication of this user")
+	}
+	if len(body) == 0 || len(body) > MaxPasskeyResponse {
+		return PasskeyLogin{}, ErrPasskeyResponse
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
+	if err != nil {
+		return PasskeyLogin{}, fmt.Errorf("passkey: parse reauth: %w", err)
+	}
+	cred, err := p.wa.ValidateLogin(waUser{u}, session, parsed)
+	if err != nil {
+		return PasskeyLogin{}, fmt.Errorf("passkey: verify reauth: %w", err)
+	}
+	flags := parsed.Response.AuthenticatorData.Flags
+	if !flags.HasUserVerified() {
+		return PasskeyLogin{}, ErrNoUserVerification
+	}
+	return PasskeyLogin{CredentialID: cred.ID, SignCount: parsed.Response.AuthenticatorData.Counter, Flags: uint8(flags)}, nil
+}
+
+// SignalUnknown は、消したパスキーを認証器の側にも知らせるための値（ブラウザーの PublicKeyCredential.signalUnknownCredential に渡す JSON）を返す。
+func (p *Passkeys) SignalUnknown(credentialID []byte) string {
+	b, _ := json.Marshal(map[string]string{"rpId": p.rpID, "credentialId": base64.RawURLEncoding.EncodeToString(credentialID)})
+	return string(b)
 }
 
 // PasskeyErrorDetail は、記録に残す誤りの詳しい内容（ライブラリの Type と DevInfo を含む）を返す。利用者には返さない

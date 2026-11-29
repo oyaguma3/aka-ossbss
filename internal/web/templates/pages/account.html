@@ -23,6 +23,45 @@
     </div>
   </div>
 
+  {{- with .Login}}
+  <div class="card bg-base-100 shadow mb-6">
+    <div class="card-body">
+      <h2 class="card-title">ログイン</h2>
+      <table class="table table-sm">
+        <tbody>
+          <tr><th class="w-48">状態</th><td><span class="badge {{.Badge}}">{{.Label}}</span>
+            {{- if .Locked}}（{{datetime .LockedUntil}} まで）{{end}}
+            {{- if and .InviteExpiresAt (not .HasPassword) (eq .Passkeys 0)}}（招待の期限 {{datetime .InviteExpiresAt}}）{{end}}</td></tr>
+          <tr><th>方式</th><td>{{if .HasPassword}}パスワードと確認コード{{end}}{{if and .HasPassword .Passkeys}}、{{end}}{{if .Passkeys}}パスキー {{.Passkeys}} 個{{end}}{{if and (not .HasPassword) (eq .Passkeys 0)}}-{{end}}</td></tr>
+          <tr><th>最後のログイン</th><td>{{if .LastLoginAt}}{{datetime .LastLoginAt}}（{{if eq .LastLoginMethod "passkey"}}パスキー{{else}}パスワードと確認コード{{end}}）{{else}}-{{end}}</td></tr>
+          <tr><th>ログイン中のセッション</th><td>{{.Sessions}}</td></tr>
+        </tbody>
+      </table>
+      {{- if $.Passkeys}}
+      <h3 class="font-bold mt-2">パスキー</h3>
+      <ul class="text-sm list-disc pl-5">
+        {{- range $.Passkeys}}
+        <li>{{.Name}}（作成 {{datetime .CreatedAt}}、最後に使った時刻 {{datetime .LastUsedAt}}）
+          {{- if .CloneSuspectedAt}} <span class="badge badge-error badge-sm">複製の疑い（{{datetime .CloneSuspectedAt}}、{{.CloneSuspectedCount}} 回）</span>{{end}}</li>
+        {{- end}}
+      </ul>
+      {{- if .CloneSuspected}}<p class="text-xs text-base-content/70">複製の疑いは、署名カウンターが戻ったか進まなかった記録です。本人に心当たりを確かめ、必要なら招待をやり直してください。</p>{{end}}
+      {{- end}}
+      <div class="flex flex-wrap gap-2 mt-2">
+        {{- if and .Locked $.Admin}}
+        <form hx-post="/accounts/{{$.Account.ID}}/unlock" hx-target="#account" hx-swap="outerHTML">{{template "account-from" $.Account}}<button type="submit" class="btn btn-sm">締め出しを解除する</button></form>
+        {{- end}}
+        {{- if .Sessions}}
+        <form id="account-sessions" hx-post="/accounts/{{$.Account.ID}}/sessions/revoke" hx-target="#account" hx-swap="outerHTML">{{template "account-from" $.Account}}</form>
+        <button type="button" class="btn btn-sm btn-outline" command="show-modal" commandfor="dialog-sessions">セッションを全部終える</button>
+        {{template "confirm" (dict "ID" "dialog-sessions" "Title" "セッションの打ち切り" "Form" "account-sessions" "Label" "終える" "Class" "btn-warning"
+          "Message" (printf "アカウント %s のログイン中のセッションを全部終えます。本人は改めてログインします。よろしいですか？" $.Account.Email))}}
+        {{- end}}
+      </div>
+    </div>
+  </div>
+  {{- end}}
+
   {{- if .Fixed}}
   <div role="status" class="alert alert-info"><span>{{.Fixed}}</span></div>
   {{- else}}

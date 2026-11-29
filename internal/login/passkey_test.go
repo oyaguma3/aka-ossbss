@@ -248,3 +248,68 @@ func TestCleanPasskeyName(t *testing.T) {
 		}
 	}
 }
+
+// TestPasskeyReauth は、再確認がその人のパスキーだけを options に入れ、ほかの人の儀式・パスキーを断ることを確かめる（LI4-2）。
+func TestPasskeyReauth(t *testing.T) {
+	p, err := login.NewPasskeys("https://login.example.com", "aka-ossbss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := passkeytest.New("https://login.example.com"), passkeytest.New("https://login.example.com")
+	u := login.PasskeyUser{Handle: handle, Name: "a@example.com"}
+	v := login.PasskeyUser{Handle: bytes.Repeat([]byte{8}, 32), Name: "b@example.com"}
+	npu, err := register(t, p, a, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	npv, err := register(t, p, b, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Passkeys, v.Passkeys = []login.StoredPasskey{stored(npu)}, []login.StoredPasskey{stored(npv)}
+
+	if _, _, err := p.BeginReauth(login.PasskeyUser{Handle: handle, Name: "x"}); err == nil {
+		t.Error("a user without passkeys")
+	}
+	options, c, err := p.BeginReauth(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o struct {
+		PublicKey struct {
+			AllowCredentials []struct {
+				ID string `json:"id"`
+			} `json:"allowCredentials"`
+			UserVerification string `json:"userVerification"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(options, &o); err != nil || len(o.PublicKey.AllowCredentials) != 1 || o.PublicKey.UserVerification != "required" {
+		t.Fatalf("options: %s %v", options, err)
+	}
+	// ほかの人のパスキーの応答は断る。
+	other, _ := b.Get(options)
+	if _, err := p.FinishReauth(u, c, other); err == nil {
+		t.Error("another user's passkey was accepted")
+	}
+	// この人の儀式を、ほかの人の再確認に使えない（同じパスキーを持つように見えても）。
+	_, c, _ = p.BeginReauth(u)
+	body, _ := a.Get(options)
+	mixed := login.PasskeyUser{Handle: v.Handle, Name: v.Name, Passkeys: u.Passkeys}
+	if _, err := p.FinishReauth(mixed, c, body); err == nil {
+		t.Error("the ceremony of another user was accepted")
+	}
+	// この人のパスキーで通る。
+	options, c, _ = p.BeginReauth(u)
+	body, _ = a.Get(options)
+	res, err := p.FinishReauth(u, c, body)
+	if err != nil || !bytes.Equal(res.CredentialID, npu.CredentialID) || res.SignCount == 0 {
+		t.Errorf("reauth = %+v, %v", res, err)
+	}
+	// 本人確認のない応答は断る。
+	a.NoUV = true
+	options, c, _ = p.BeginReauth(u)
+	body, _ = a.Get(options)
+	if _, err := p.FinishReauth(u, c, body); err == nil {
+		t.Error("no user verification was accepted")
+	}
+}

@@ -58,7 +58,17 @@ func formatOctets(n int64) string {
 }
 
 // datetime は日時を画面の形（ローカル時刻）にする。ゼロ値は「-」。
-func datetime(t time.Time) string {
+// t は time.Time か *time.Time（nil なら "-"）。
+func datetime(v any) string {
+	var t time.Time
+	switch x := v.(type) {
+	case time.Time:
+		t = x
+	case *time.Time:
+		if x != nil {
+			t = *x
+		}
+	}
 	if t.IsZero() {
 		return "-"
 	}

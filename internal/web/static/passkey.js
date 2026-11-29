@@ -159,8 +159,19 @@
     };
   }
 
+  // 消したパスキーを、対応するブラウザーでは認証器の側にも知らせる（Signal API。設計概要 §5.3）。
+  function signal() {
+    for (const el of document.querySelectorAll('[data-passkey-signal]')) {
+      if (typeof PublicKeyCredential.signalUnknownCredential !== 'function') return;
+      try {
+        PublicKeyCredential.signalUnknownCredential(JSON.parse(el.dataset.passkeySignal)).catch(() => {});
+      } catch { /* 知らせられなくても、サーバーの側では消えている */ }
+    }
+  }
+
   function init() {
     if (!supported) return;
+    signal();
     for (const el of document.querySelectorAll('[data-passkey]')) el.hidden = false;
 
     for (const btn of document.querySelectorAll('[data-passkey-login]')) {

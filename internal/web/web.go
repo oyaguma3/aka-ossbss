@@ -49,6 +49,21 @@ type DB interface {
 	PasskeyOwner(ctx context.Context, accountID int64) (db.PasskeyOwner, error)
 	PasskeyOwnerByHandle(ctx context.Context, userHandle []byte) (db.PasskeyOwner, error)
 	AddPasskey(ctx context.Context, a db.PasskeyAdd) (string, error)
+	// 再確認、自分の画面、管理者の画面のログインの状態（設計概要 §5.6・§5.7。手順 ④）。
+	PasswordReauth(ctx context.Context, accountID, sessionID, step int64, now time.Time) error
+	PasskeyReauth(ctx context.Context, accountID, sessionID int64, u db.PasskeyUse, now time.Time) (*db.PasskeyClone, error)
+	ChangePassword(ctx context.Context, accountID int64, hash string, keep int64, now time.Time) (int64, error)
+	ReplaceTOTP(ctx context.Context, t db.TOTPReplace) (int64, error)
+	AddPassword(ctx context.Context, p db.PasswordSet) error
+	RemovePassword(ctx context.Context, accountID, keep int64) (int64, error)
+	RenamePasskey(ctx context.Context, accountID, passkeyID int64, name string) error
+	RemovePasskey(ctx context.Context, accountID, passkeyID, keep int64) (db.Passkey, int64, error)
+	LoginSessions(ctx context.Context, accountID int64) ([]db.LoginSession, error)
+	RevokeLoginSession(ctx context.Context, accountID, sessionID int64) error
+	RevokeOtherSessions(ctx context.Context, accountID, keep int64) (int64, error)
+	LoginStatuses(ctx context.Context, ids []int64, now time.Time) (map[int64]db.LoginStatus, error)
+	ActiveLocks(ctx context.Context, unit string, now time.Time) ([]db.LoginLock, error)
+	ReleaseLock(ctx context.Context, unit, subject, by string, now time.Time) (int64, error)
 	LoginLocks(ctx context.Context, email, remote string, now time.Time) (db.LoginLocked, error)
 	RecordLoginAttempt(ctx context.Context, a db.LoginAttempt, rules db.LockRules) (db.LoginLocked, error)
 	PutLoginFlow(ctx context.Context, tokenHash []byte, f db.LoginFlow) error
@@ -295,6 +310,25 @@ func (h *Handler) routes(e entrance) http.Handler {
 		mux.HandleFunc("POST /enroll/totp", h.enrollTOTP)
 		mux.HandleFunc("POST /enroll/passkey/begin", h.passkeyEnrollBegin)
 		mux.HandleFunc("POST /enroll/passkey/finish", h.passkeyEnrollFinish)
+		// 自分の画面と再確認（設計概要 §5.6・§5.7。手順 ④）。
+		mux.HandleFunc("GET /me", h.mePage)
+		mux.HandleFunc("GET /me/reauth", h.reauthPage)
+		mux.HandleFunc("POST /me/reauth", h.reauthPassword)
+		mux.HandleFunc("POST /me/reauth/passkey/begin", h.reauthPasskeyBegin)
+		mux.HandleFunc("POST /me/reauth/passkey/finish", h.reauthPasskeyFinish)
+		mux.HandleFunc("GET /me/password", h.mePasswordForm(false))
+		mux.HandleFunc("POST /me/password", h.mePasswordChange)
+		mux.HandleFunc("GET /me/password/add", h.mePasswordForm(true))
+		mux.HandleFunc("POST /me/password/add", h.mePasswordAdd)
+		mux.HandleFunc("POST /me/password/remove", h.mePasswordRemove)
+		mux.HandleFunc("GET /me/totp", h.meTOTPForm)
+		mux.HandleFunc("POST /me/totp", h.meTOTP)
+		mux.HandleFunc("POST /me/passkey/begin", h.mePasskeyBegin)
+		mux.HandleFunc("POST /me/passkey/finish", h.mePasskeyFinish)
+		mux.HandleFunc("POST /me/passkeys/{id}/rename", h.mePasskeyRename)
+		mux.HandleFunc("POST /me/passkeys/{id}/remove", h.mePasskeyRemove)
+		mux.HandleFunc("POST /me/sessions/{id}/revoke", h.meSessionRevoke)
+		mux.HandleFunc("POST /me/sessions/revoke-others", h.meSessionsRevokeOthers)
 		authenticate = h.authenticateSession
 	}
 	cop := http.NewCrossOriginProtection()
@@ -375,6 +409,9 @@ func (h *Handler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /accounts/{id}/enable", h.accountEnable)
 	mux.HandleFunc("POST /accounts/{id}/delete", h.accountDelete)
 	mux.HandleFunc("POST /accounts/{id}/invite", h.accountInvite)
+	mux.HandleFunc("POST /accounts/{id}/unlock", h.accountUnlock)
+	mux.HandleFunc("POST /accounts/{id}/sessions/revoke", h.accountRevokeSessions)
+	mux.HandleFunc("POST /accounts/locks/unlock", h.remoteUnlock)
 
 	// 監査ログ（設計概要 §14。W10・W11）。
 	// RadSec の受け口（段階 4-3）。書き込みの後は、次の周回を待たずにループを起こす（OB18）。

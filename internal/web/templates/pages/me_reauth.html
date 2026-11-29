@@ -1,0 +1,36 @@
+{{define "content" -}}
+{{with .Data -}}
+<div class="card bg-base-100 shadow max-w-md mx-auto">
+  <div class="card-body">
+    <h1 class="card-title">本人の確認</h1>
+    <p class="text-sm">ログインの方法を変える前に、本人であることを確かめ直します。済んだら元の画面に戻ります。</p>
+    {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
+    {{- if .HasPasskey}}
+    <div data-passkey hidden class="flex flex-col gap-2">
+      <div data-passkey-error role="alert" class="alert alert-error" hidden><span></span></div>
+      <button type="button" class="btn btn-primary" data-passkey-login="/me/reauth/passkey" data-next="{{.Next}}">パスキーで確かめる</button>
+    </div>
+    {{- end}}
+    {{- if and .HasPasskey .HasPassword}}<div class="divider text-sm">または</div>{{end}}
+    {{- if .HasPassword}}
+    <form method="post" action="/me/reauth" class="flex flex-col gap-2" autocomplete="off">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">パスワード</legend>
+        <input type="password" name="password" class="input w-full" autocomplete="current-password" maxlength="128" required>
+      </fieldset>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">確認コード</legend>
+        <input type="text" name="code" class="input w-full font-mono" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required>
+      </fieldset>
+      <div class="card-actions justify-between mt-2">
+        <a href="/me" class="btn btn-ghost">やめる</a>
+        <button type="submit" class="btn btn-primary">確かめる</button>
+      </div>
+    </form>
+    {{- end}}
+  </div>
+</div>
+<script src="{{asset "passkey.js"}}" defer></script>
+{{- end}}
+{{- end}}
