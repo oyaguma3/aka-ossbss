@@ -114,7 +114,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:18447/healthz
           # ハッシュの時間の行（速いランナーでは「0.1 秒から 1 秒の外」の WARN の文になる）
           grep -q '"msg":"password hash' server.log
-      - name: 通し（招待 → 登録 → ログイン → ログアウト → 招待のやり直し → 締め出し、パスキー）
+      - name: 通し（招待 → 登録 → ログイン → ログアウト → 招待のやり直し → 締め出し、パスキー、自分の画面と管理者の画面）
         working-directory: e2e
         env:
           E2E_OPS_URL: http://127.0.0.1:18446
@@ -129,7 +129,7 @@ jobs:
       - name: パスワードと確認コードがログと監査ログに出ていないこと
         run: |
           cd "$RUNNER_TEMP"
-          if grep -r -q -e 'kumo-tsuki' -e 'wrong password' server.log audit; then
+          if grep -r -q -e 'kumo-tsuki' -e 'umi-yama-kawa' -e 'wrong password' server.log audit; then
             echo "パスワードがログか監査ログに出ています"
             exit 1
           fi
