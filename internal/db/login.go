@@ -156,9 +156,13 @@ func dropLogin(ctx context.Context, tx pgx.Tx, accountID int64) error {
 	return err
 }
 
-// dropCredentials は、アカウントの資格情報を消し、使っていない招待を取り消す（入口をまたぐ役割の変更。設計概要 §5.4）。
+// dropCredentials は、アカウントの資格情報（パスワード＋確認コード、パスキー）を消し、使っていない招待を取り消す
+// （入口をまたぐ役割の変更。設計概要 §5.4）。
 func dropCredentials(ctx context.Context, tx pgx.Tx, accountID int64) error {
 	if _, err := tx.Exec(ctx, "DELETE FROM account_passwords WHERE account_id = $1", accountID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM account_passkeys WHERE account_id = $1", accountID); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, "UPDATE invites SET revoked_at = now() WHERE account_id = $1 AND used_at IS NULL AND revoked_at IS NULL", accountID)

@@ -1,8 +1,12 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"slices"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -27,11 +31,14 @@ type fakeLoginState struct {
 	locks     []fakeLock
 	lastLogin map[int64]string
 	nextID    int64
+	// passkeys は利用者ごとのパスキー、handles は userHandle（必要になったときに作る）。
+	passkeys map[int64][]db.Passkey
+	handles  map[int64][]byte
 }
 
 func newFakeLoginState() *fakeLoginState {
 	return &fakeLoginState{invites: map[string]*db.Invite{}, passwords: map[int64]*db.PasswordCred{}, flows: map[string]db.LoginFlow{},
-		lastLogin: map[int64]string{}, nextID: 1000}
+		lastLogin: map[int64]string{}, nextID: 1000, passkeys: map[int64][]db.Passkey{}, handles: map[int64][]byte{}}
 }
 
 // accountID は ID のアカウントを返す（ロックを持って呼ぶ）。
@@ -94,6 +101,8 @@ func (f *fakeDB) IssueInvite(_ context.Context, i db.InviteIssue) (db.LoginReset
 		res.HadPassword = true
 		delete(f.login.passwords, a.ID)
 	}
+	res.Passkeys = int64(len(f.login.passkeys[a.ID]))
+	delete(f.login.passkeys, a.ID)
 	res.Sessions = f.dropSessions(a.ID, "")
 	f.dropFlows(a.ID)
 	for _, inv := range f.login.invites {
@@ -177,7 +186,7 @@ func (f *fakeDB) SetPassword(_ context.Context, p db.PasswordSet) error {
 	if _, ok := f.accountID(p.AccountID); !ok {
 		return db.ErrNotFound
 	}
-	if _, ok := f.login.passwords[p.AccountID]; ok {
+	if _, ok := f.login.passwords[p.AccountID]; ok || len(f.login.passkeys[p.AccountID]) > 0 {
 		return db.ErrConflict
 	}
 	f.login.passwords[p.AccountID] = &db.PasswordCred{Hash: p.Hash, TOTPSealed: p.TOTPSealed, TOTPKEKID: p.TOTPKEKID, TOTPLastStep: p.TOTPStep}
@@ -195,30 +204,126 @@ func (f *fakeDB) UpdatePasswordHash(_ context.Context, accountID int64, old, new
 	return f.err
 }
 
-func (f *fakeDB) FinishLogin(_ context.Context, fin db.LoginFinish) (int64, int64, error) {
+func (f *fakeDB) FinishLogin(_ context.Context, fin db.LoginFinish) (db.LoginFinished, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return 0, 0, f.err
+		return db.LoginFinished{}, f.err
 	}
 	s := fin.Session
 	a, ok := f.accountID(s.AccountID)
 	switch {
 	case !ok || !a.Role.TenantScoped():
-		return 0, 0, db.ErrNotFound
+		return db.LoginFinished{}, db.ErrNotFound
 	case a.Disabled:
-		return 0, 0, db.ErrDisabled
+		return db.LoginFinished{}, db.ErrDisabled
 	}
-	if s.Method == db.MethodPasswordTOTP {
+	var res db.LoginFinished
+	switch s.Method {
+	case db.MethodPasswordTOTP:
 		c, ok := f.login.passwords[a.ID]
 		if !ok || c.TOTPLastStep >= fin.TOTPStep {
-			return 0, 0, db.ErrReplay
+			return db.LoginFinished{}, db.ErrReplay
 		}
 		c.TOTPLastStep = fin.TOTPStep
+	case db.MethodPasskey:
+		i := slices.IndexFunc(f.login.passkeys[a.ID], func(p db.Passkey) bool { return p.ID == fin.Passkey.ID })
+		if i < 0 {
+			return db.LoginFinished{}, db.ErrNotFound
+		}
+		p := &f.login.passkeys[a.ID][i]
+		u := fin.Passkey
+		if u.SignCount <= p.SignCount && (u.SignCount != 0 || p.SignCount != 0) {
+			p.CloneSuspectedCount++
+			p.CloneSuspectedAt = new(s.Now)
+			res.Clone = &db.PasskeyClone{Stored: p.SignCount, Got: u.SignCount, Count: p.CloneSuspectedCount}
+		}
+		p.SignCount = max(p.SignCount, u.SignCount)
+		p.Flags, p.LastUsedAt = u.Flags, new(s.Now)
 	}
 	f.login.lastLogin[a.ID] = s.Method
 	s.Kind = db.SessionFull
-	return f.addSession(s), 0, nil
+	res.SessionID = f.addSession(s)
+	return res, nil
+}
+
+// handleOf は利用者の userHandle を返す（ロックを持って呼ぶ）。
+func (f *fakeDB) handleOf(id int64) []byte {
+	h, ok := f.login.handles[id]
+	if !ok {
+		sum := sha256.Sum256([]byte("handle-" + strconv.FormatInt(id, 10)))
+		h = sum[:]
+		f.login.handles[id] = h
+	}
+	return h
+}
+
+func (f *fakeDB) passkeyOwner(a db.Account) db.PasskeyOwner {
+	return db.PasskeyOwner{Account: a, UserHandle: f.handleOf(a.ID), Passkeys: slices.Clone(f.login.passkeys[a.ID])}
+}
+
+func (f *fakeDB) PasskeyOwner(_ context.Context, accountID int64) (db.PasskeyOwner, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return db.PasskeyOwner{}, f.err
+	}
+	a, ok := f.accountID(accountID)
+	if !ok {
+		return db.PasskeyOwner{}, db.ErrNotFound
+	}
+	return f.passkeyOwner(a), nil
+}
+
+func (f *fakeDB) PasskeyOwnerByHandle(_ context.Context, handle []byte) (db.PasskeyOwner, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return db.PasskeyOwner{}, f.err
+	}
+	for _, a := range f.accounts {
+		if bytes.Equal(f.handleOf(a.ID), handle) {
+			return f.passkeyOwner(f.withTenantName(a)), nil
+		}
+	}
+	return db.PasskeyOwner{}, db.ErrNotFound
+}
+
+func (f *fakeDB) AddPasskey(_ context.Context, add db.PasskeyAdd) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return "", f.err
+	}
+	p := add.Passkey
+	if _, ok := f.accountID(p.AccountID); !ok {
+		return "", db.ErrNotFound
+	}
+	mine := f.login.passkeys[p.AccountID]
+	switch {
+	case len(mine) >= db.MaxPasskeys:
+		return "", db.ErrLimit
+	case add.EndEnroll && (len(mine) > 0 || f.login.passwords[p.AccountID] != nil):
+		return "", db.ErrConflict
+	}
+	for _, list := range f.login.passkeys {
+		for _, q := range list {
+			if bytes.Equal(q.CredentialID, p.CredentialID) {
+				return "", db.ErrConflict
+			}
+		}
+	}
+	if p.Name == "" {
+		p.Name = "パスキー " + strconv.Itoa(len(mine)+1)
+	}
+	f.login.nextID++
+	p.ID, p.CreatedAt = f.login.nextID, add.Now
+	f.login.passkeys[p.AccountID] = append(mine, p)
+	if add.EndEnroll {
+		f.dropSessions(p.AccountID, db.SessionEnroll)
+		f.dropFlows(p.AccountID)
+	}
+	return p.Name, nil
 }
 
 func (f *fakeDB) locked(unit, subject string, now time.Time) bool {

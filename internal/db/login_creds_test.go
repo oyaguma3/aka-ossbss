@@ -115,7 +115,7 @@ func TestInviteRedo(t *testing.T) {
 		t.Errorf("second set: %v", err)
 	}
 	for _, tok := range []string{"s1", "s2"} {
-		if _, _, err := d.FinishLogin(ctx, LoginFinish{TOTPStep: map[string]int64{"s1": 101, "s2": 102}[tok], Session: LoginSessionCreate{TokenHash: hashOf(tok), AccountID: a,
+		if _, err := d.FinishLogin(ctx, LoginFinish{TOTPStep: map[string]int64{"s1": 101, "s2": 102}[tok], Session: LoginSessionCreate{TokenHash: hashOf(tok), AccountID: a,
 			Method: MethodPasswordTOTP, Now: loginT0, ExpiresAt: loginT0.Add(12 * time.Hour)}}); err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestPasswordCredAndFinishLogin(t *testing.T) {
 	}
 
 	finish := func(account int64, token string, step int64) error {
-		_, _, err := d.FinishLogin(ctx, LoginFinish{TOTPStep: step, Session: LoginSessionCreate{TokenHash: hashOf(token), AccountID: account,
+		_, err := d.FinishLogin(ctx, LoginFinish{TOTPStep: step, Session: LoginSessionCreate{TokenHash: hashOf(token), AccountID: account,
 			Kind: SessionEnroll, Method: MethodPasswordTOTP, Now: loginT0.Add(time.Minute), ExpiresAt: loginT0.Add(12 * time.Hour)}})
 		return err
 	}

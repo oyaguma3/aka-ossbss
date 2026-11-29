@@ -42,8 +42,10 @@ type InviteIssue struct {
 
 // LoginReset は、招待を出すときに消したもの（監査ログに残す）。
 type LoginReset struct {
-	// HadPassword は、パスワード＋確認コードを持っていたか。Sessions は消したセッションの数、Invites は取り消した前の招待の数。
+	// HadPassword は、パスワード＋確認コードを持っていたか。Passkeys は消したパスキーの数、Sessions は消したセッションの数、
+	// Invites は取り消した前の招待の数。
 	HadPassword bool
+	Passkeys    int64
 	Sessions    int64
 	Invites     int64
 }
@@ -69,6 +71,10 @@ func (d *DB) IssueInvite(ctx context.Context, i InviteIssue) (LoginReset, error)
 			return err
 		}
 		res.HadPassword = tag.RowsAffected() > 0
+		if tag, err = tx.Exec(ctx, "DELETE FROM account_passkeys WHERE account_id = $1", i.AccountID); err != nil {
+			return err
+		}
+		res.Passkeys = tag.RowsAffected()
 		if tag, err = tx.Exec(ctx, "DELETE FROM login_sessions WHERE account_id = $1", i.AccountID); err != nil {
 			return err
 		}
@@ -231,9 +237,18 @@ type PasswordSet struct {
 }
 
 // SetPassword は、招待のセッションからパスワード＋確認コードを登録し、同じトランザクションで招待のセッションと途中の状態を消す
-// （登録の後は改めてログインする。設計概要 §5.4。LG3）。既に持っていれば ErrConflict、アカウントがなければ ErrNotFound。
+// （登録の後は改めてログインする。設計概要 §5.4。LG3）。既に資格情報（パスワード＋確認コードかパスキー）を持っていれば ErrConflict、
+// アカウントがなければ ErrNotFound。
 func (d *DB) SetPassword(ctx context.Context, p PasswordSet) error {
 	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+		// 招待のセッションで登録するのは 1 つの方式だけ（もう一方は自分の画面で足す）。別の画面でパスキーを先に登録していれば断る。
+		var hasPasskey bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = $1)", p.AccountID).Scan(&hasPasskey); err != nil {
+			return err
+		}
+		if hasPasskey {
+			return ErrConflict
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO account_passwords
 			(account_id, password_hash, totp_sealed, totp_kek_id, totp_last_step, password_changed_at, totp_changed_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $6)`, p.AccountID, p.Hash, p.TOTPSealed, p.TOTPKEKID, p.TOTPStep, p.Now)
@@ -247,7 +262,7 @@ func (d *DB) SetPassword(ctx context.Context, p PasswordSet) error {
 		return err
 	})
 	switch {
-	case pgErrorCode(err) == pgUniqueViolation:
+	case errors.Is(err, ErrConflict), pgErrorCode(err) == pgUniqueViolation:
 		return ErrConflict
 	case pgErrorCode(err) == pgForeignKeyViolation:
 		return ErrNotFound
@@ -274,20 +289,31 @@ var (
 )
 
 // LoginFinish はログインの完了。Session は作る完全なセッション（Method は確かめた方式）。
-// TOTPStep は通した確認コードの時間の枠（パスワード＋確認コードのとき）。
+// TOTPStep は通した確認コードの時間の枠（パスワード＋確認コードのとき）、Passkey は使ったパスキーのこの回の値（パスキーのとき）。
 type LoginFinish struct {
 	Session  LoginSessionCreate
 	TOTPStep int64
+	Passkey  PasskeyUse
+}
+
+// LoginFinished は FinishLogin の結果。Dropped は数の上限で消した古いセッションの数、Clone はこの回に見た複製の疑い（なければ nil）。
+type LoginFinished struct {
+	SessionID int64
+	Dropped   int64
+	Clone     *PasskeyClone
 }
 
 // FinishLogin はログインを完了し、完全なセッションを作る。**完全なセッションを作るのはここだけ**（設計概要 §5.4）。
-// 同じトランザクションで、アカウントが使えること（ある、テナントの利用者、無効でない）を確かめ、確認コードの時間の枠を進め
-// （進まなければ ErrReplay。同じ符号を二度通さない）、最後のログインを記録する。
-// アカウントがない・テナントの利用者でなければ ErrNotFound、無効なら ErrDisabled（時間の枠は進めない）。
-func (d *DB) FinishLogin(ctx context.Context, f LoginFinish) (id, dropped int64, err error) {
+// 同じトランザクションで、アカウントが使えること（ある、テナントの利用者、無効でない）を確かめ、
+// パスワード＋確認コードなら確認コードの時間の枠を進め（進まなければ ErrReplay。同じ符号を二度通さない）、
+// パスキーなら署名カウンター・旗・最後に使った時刻を書き戻し（複製の疑いは印を付けて通す）、最後のログインを記録する。
+// アカウント（パスキーのときはそのパスキーも）がない・テナントの利用者でなければ ErrNotFound、
+// 無効なら ErrDisabled（時間の枠もカウンターも進めない）。
+func (d *DB) FinishLogin(ctx context.Context, f LoginFinish) (LoginFinished, error) {
 	s := f.Session
 	s.Kind = SessionFull
-	err = pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+	var res LoginFinished
+	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		var role authz.Role
 		var disabled bool
 		if err := tx.QueryRow(ctx, "SELECT role, disabled FROM accounts WHERE id = $1 FOR UPDATE", s.AccountID).Scan(&role, &disabled); err != nil {
@@ -302,7 +328,8 @@ func (d *DB) FinishLogin(ctx context.Context, f LoginFinish) (id, dropped int64,
 		case disabled:
 			return ErrDisabled
 		}
-		if s.Method == MethodPasswordTOTP {
+		switch s.Method {
+		case MethodPasswordTOTP:
 			tag, err := tx.Exec(ctx, "UPDATE account_passwords SET totp_last_step = $2 WHERE account_id = $1 AND totp_last_step < $2",
 				s.AccountID, f.TOTPStep)
 			if err != nil {
@@ -311,21 +338,28 @@ func (d *DB) FinishLogin(ctx context.Context, f LoginFinish) (id, dropped int64,
 			if tag.RowsAffected() == 0 {
 				return ErrReplay
 			}
+		case MethodPasskey:
+			var err error
+			if res.Clone, err = usePasskey(ctx, tx, s.AccountID, f.Passkey, s.Now); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unknown login method %q", s.Method)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE accounts SET last_login_at = $2, last_login_method = $3 WHERE id = $1", s.AccountID, s.Now, s.Method); err != nil {
 			return err
 		}
 		var err error
-		id, dropped, err = createLoginSession(ctx, tx, s)
+		res.SessionID, res.Dropped, err = createLoginSession(ctx, tx, s)
 		return err
 	})
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrDisabled), errors.Is(err, ErrReplay):
-		return 0, 0, err
+		return LoginFinished{}, err
 	case err != nil:
-		return 0, 0, fmt.Errorf("finish login: %w", err)
+		return LoginFinished{}, fmt.Errorf("finish login: %w", err)
 	}
-	return id, dropped, nil
+	return res, nil
 }
 
 // ---- 試行の記録と締め出し ----

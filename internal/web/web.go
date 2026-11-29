@@ -44,7 +44,7 @@ type DB interface {
 	PasswordByAccount(ctx context.Context, id int64) (db.Account, *db.PasswordCred, error)
 	SetPassword(ctx context.Context, p db.PasswordSet) error
 	UpdatePasswordHash(ctx context.Context, accountID int64, old, new string) error
-	FinishLogin(ctx context.Context, f db.LoginFinish) (id, dropped int64, err error)
+	FinishLogin(ctx context.Context, f db.LoginFinish) (db.LoginFinished, error)
 	LoginLocks(ctx context.Context, email, remote string, now time.Time) (db.LoginLocked, error)
 	RecordLoginAttempt(ctx context.Context, a db.LoginAttempt, rules db.LockRules) (db.LoginLocked, error)
 	PutLoginFlow(ctx context.Context, tokenHash []byte, f db.LoginFlow) error

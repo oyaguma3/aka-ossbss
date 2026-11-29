@@ -49,7 +49,7 @@ func (h *Handler) issueInvite(r *http.Request, acc db.Account) (string, db.Login
 // canInvite は、acc に招待を出せるか（顧客の入口を開いていて、テナントの利用者であること）。
 func (h *Handler) canInvite(acc db.Account) bool { return h.login != nil && acc.Role.TenantScoped() }
 
-// accountInvite は「招待をやり直す」（設計概要 §5.4。LG4）。その利用者のパスワード・確認コード・セッション・前の招待を全部消し、
+// accountInvite は「招待をやり直す」（設計概要 §5.4。LG4）。その利用者のパスワード・確認コード・パスキー・セッション・前の招待を全部消し、
 // 新しい招待のリンクを 1 度だけ出す。使えるのはアカウントの管理と同じ人（システム管理者、自分のテナントのテナントユーザーにはテナント管理者）。
 func (h *Handler) accountInvite(w http.ResponseWriter, r *http.Request) {
 	a, _, ok := h.accountAction(w, r)
@@ -71,10 +71,11 @@ func (h *Handler) accountInvite(w http.ResponseWriter, r *http.Request) {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	h.record(r, auditInviteRedo, a.Email, a.TenantID, map[string]any{"had_password": res.HadPassword, "sessions": res.Sessions, "invites": res.Invites})
+	h.record(r, auditInviteRedo, a.Email, a.TenantID, map[string]any{"had_password": res.HadPassword, "passkeys": res.Passkeys,
+		"sessions": res.Sessions, "invites": res.Invites})
 	h.renderAccount(w, r, a.ID, http.StatusOK, func(d *accountData) {
 		d.InviteLink = link
-		d.Message = "招待をやり直しました。前のパスワード・確認コード・セッションは消しました。"
+		d.Message = "招待をやり直しました。前のパスワード・確認コード・パスキー・セッションは消しました。"
 	})
 }
 

@@ -355,7 +355,7 @@ func (h *Handler) loginTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	value, hash := newToken()
 	expires := now.Add(h.login.max)
-	_, dropped, err := h.db.FinishLogin(ctx, db.LoginFinish{TOTPStep: step, Session: db.LoginSessionCreate{TokenHash: hash, AccountID: acc.ID,
+	fin, err := h.db.FinishLogin(ctx, db.LoginFinish{TOTPStep: step, Session: db.LoginSessionCreate{TokenHash: hash, AccountID: acc.ID,
 		Method: db.MethodPasswordTOTP, Now: now, ExpiresAt: expires, Remote: h.clientIP(r), UserAgent: r.UserAgent()}})
 	switch {
 	case errors.Is(err, db.ErrReplay):
@@ -378,7 +378,7 @@ func (h *Handler) loginTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.attempt(r, db.LoginAttempt{Email: acc.Email, Path: db.AttemptTOTP, Result: db.AttemptOK}, acc)
-	h.recordAs(r, acc, auditLoginSuccess, map[string]any{"method": db.MethodPasswordTOTP, "dropped_sessions": dropped})
+	h.recordAs(r, acc, auditLoginSuccess, map[string]any{"method": db.MethodPasswordTOTP, "dropped_sessions": fin.Dropped})
 	http.SetCookie(w, h.login.shortCookie(flowCookie, "", 0))
 	http.SetCookie(w, h.login.sessionCookie(value, expires))
 	seeOther(w, r, cmp.Or(next, "/"))
