@@ -94,7 +94,7 @@ DB のバックアップと戻しは `scripts/backup-db.sh`・`scripts/restore-d
 
 compose が固定で渡す項目: `OSSBSS_ADDR`（`:8446`）、`OSSBSS_LOGIN_ADDR`（`:8447`。顧客の入口を開くときだけ待ち受ける）、`OSSBSS_DB_ADDR`（`postgres:5432`）、`OSSBSS_DB_NAME`・`OSSBSS_DB_USER`（`ossbss`）、`OSSBSS_PROVISIONER_CLIENT_CERT`（`/certs/provisioner-client.pem`）、`OSSBSS_PROVISIONER_SERVER_CERT`（`/certs/provisioner-server.pem`）、`OSSBSS_AUDIT_DIR`（`/data/audit`）、`OSSBSS_KEK_FILE`（`/run/secrets/kek`）。Tunnel のトークンは環境変数でなく `secrets/tunnel-token` です。
 
-**顧客の入口（作っている途中）**: v1.1.0 に向けて、テナントの利用者（テナントユーザー・テナント管理者）のログインを aka-ossbss に内蔵し、Cloudflare Access は運用担当とシステム管理者だけが使う形に改めています（設計概要 §5.2〜§5.10）。今あるのは、2 つの入口、招待（リンクを作った人の画面に 1 度だけ出す。メールは送りません）、パスワード＋確認コード（認証アプリ）の登録とログイン、試行の制限、招待のやり直し、ログアウトまでです。パスキー、自分の画面（パスワードの変更など）、管理者の画面の残り（状態の表示、締め出しの解除）、運用ガイドと画面仕様はまだです。本番では、そろうまで `OSSBSS_LOGIN_ORIGIN` を設定しないでください（設定すると、テナントの利用者は運用の入口からは入れなくなります）。
+**顧客の入口（作っている途中）**: v1.1.0 に向けて、テナントの利用者（テナントユーザー・テナント管理者）のログインを aka-ossbss に内蔵し、Cloudflare Access は運用担当とシステム管理者だけが使う形に改めています（設計概要 §5.2〜§5.10）。今あるのは、2 つの入口、招待（リンクを作った人の画面に 1 度だけ出す。メールは送りません）、パスキーまたはパスワード＋確認コード（認証アプリ）の登録とログイン、試行の制限、招待のやり直し、ログアウトまでです。自分の画面（パスワードの変更、パスキーの追加など）、管理者の画面の残り（状態の表示、締め出しの解除）、運用ガイドと画面仕様はまだです。本番では、そろうまで `OSSBSS_LOGIN_ORIGIN` を設定しないでください（設定すると、テナントの利用者は運用の入口からは入れなくなります）。
 
 ## ドキュメント
 
