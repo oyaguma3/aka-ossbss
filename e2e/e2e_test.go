@@ -180,33 +180,42 @@ func decodeSecret(t *testing.T, text string) []byte {
 	return b
 }
 
-func TestLogin(t *testing.T) {
-	ops, cust := os.Getenv("E2E_OPS_URL"), os.Getenv("E2E_LOGIN_URL")
+// targets は、試験の相手の URL（運用の入口と顧客の入口）。与えられていなければ試験を飛ばす。
+func targets(t *testing.T) (ops, cust string) {
+	t.Helper()
+	ops, cust = os.Getenv("E2E_OPS_URL"), os.Getenv("E2E_LOGIN_URL")
 	if ops == "" || cust == "" {
 		t.Skip("E2E_OPS_URL and E2E_LOGIN_URL are not set")
 	}
+	return ops, cust
+}
+
+// startChrome は Chrome を起動し、その最初の文脈を返す（利用者ごとのブラウザーは newBrowser でこの中に作る）。
+func startChrome(t *testing.T) context.Context {
+	t.Helper()
 	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Flag("lang", "ja"), chromedp.WindowSize(1100, 900))
 	// CI のランナーでは、Chrome のサンドボックスを使えないことがある（開くのは手元の aka-ossbss だけなので、外しても差し支えない）。
 	if os.Getenv("E2E_CHROME_NO_SANDBOX") != "" {
 		opts = append(opts, chromedp.NoSandbox)
 	}
 	alloc, cancel := chromedp.NewExecAllocator(context.Background(), opts...)
-	defer cancel()
+	t.Cleanup(cancel)
 	// 最初の実行でブラウザーを起動する（この文脈には時間の上限を付けない。付けるとブラウザーごと止まる）。
 	root, cancelRoot := chromedp.NewContext(alloc)
-	defer cancelRoot()
+	t.Cleanup(cancelRoot)
 	if err := chromedp.Do(root, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("start the browser: %v", err)
 	}
+	return root
+}
 
+// newTenantUser は、システム管理者（運用の入口）の画面で、テナントとそのテナントユーザーを作り、招待のリンクを受け取る。
+func newTenantUser(t *testing.T, admin *browser, ops, cust string) (tenant, email, link string) {
+	t.Helper()
 	suffix := make([]byte, 4)
 	rand.Read(suffix)
 	tag := hex.EncodeToString(suffix)
-	tenant, email := "e2e-"+tag, "e2e-"+tag+"@example.com"
-	const password, wrong = "kumo-tsuki-hoshi 42", "wrong password 123"
-
-	// ---- システム管理者（運用の入口）: テナントとテナントユーザーを作り、招待のリンクを受け取る ----
-	admin := newBrowser(t, root)
+	tenant, email = "e2e-"+tag, "e2e-"+tag+"@example.com"
 	admin.do("create a tenant", open(ops+"/tenants"),
 		typeIn(`form[hx-post="/tenants"] input[name="name"]`, tenant), submit(`form[hx-post="/tenants"]`))
 	admin.waitText(tenant)
@@ -224,10 +233,50 @@ func TestLogin(t *testing.T) {
 	}
 	admin.do("create an account", typeIn(`form[hx-post="/accounts"] input[name="email"]`, email), submit(`form[hx-post="/accounts"]`),
 		visible(`#invite-link input`))
-	link := admin.value(`#invite-link input`)
+	link = admin.value(`#invite-link input`)
 	if !strings.HasPrefix(link, cust+"/invite?t=") {
 		t.Fatalf("invite link = %q", link)
 	}
+	return tenant, email, link
+}
+
+// openAccount は、システム管理者の画面で email のアカウントの詳細を開く。
+func openAccount(t *testing.T, admin *browser, ops, email string) {
+	t.Helper()
+	admin.do("open the accounts again", open(ops+"/accounts"), visible(`#accounts`))
+	href := admin.eval("find the account", fmt.Sprintf(`(() => { const a = [...document.querySelectorAll('#accounts a')].find(a => a.innerText.trim() === %q); return a ? a.getAttribute("href") : ""; })()`, email))
+	if !strings.HasPrefix(href, "/accounts/") {
+		t.Fatalf("the link to the account = %q", href)
+	}
+	admin.do("open the account", open(ops+href), visible(`#account`))
+}
+
+// confirmDialog は、詳細の画面のボタン（確認のダイアログつき）を押して確かめる操作。
+func confirmDialog(id, form string) []chromedp.Action[chromedp.Void] {
+	return []chromedp.Action[chromedp.Void]{visible(`button[commandfor="` + id + `"]`), click(`button[commandfor="` + id + `"]`),
+		visible(`#` + id + ` button[form="` + form + `"]`), click(`#` + id + ` button[form="` + form + `"]`)}
+}
+
+// redoInvite は、システム管理者の画面で email の招待をやり直し、新しいリンクを返す。
+func redoInvite(t *testing.T, admin *browser, ops, cust, email string) string {
+	t.Helper()
+	openAccount(t, admin, ops, email)
+	admin.do("redo the invite", append(confirmDialog("dialog-invite", "account-invite"), visible(`#invite-link input`))...)
+	redo := admin.value(`#invite-link input`)
+	if !strings.HasPrefix(redo, cust+"/invite?t=") {
+		t.Fatalf("new invite link = %q", redo)
+	}
+	return redo
+}
+
+func TestLogin(t *testing.T) {
+	ops, cust := targets(t)
+	root := startChrome(t)
+	const password, wrong = "kumo-tsuki-hoshi 42", "wrong password 123"
+
+	// ---- システム管理者（運用の入口）: テナントとテナントユーザーを作り、招待のリンクを受け取る ----
+	admin := newBrowser(t, root)
+	tenant, email, link := newTenantUser(t, admin, ops, cust)
 	// 画面を開き直すと、リンクはもう出ない。
 	admin.do("reload the accounts", open(ops+"/accounts"), visible(`#accounts`))
 	if strings.Contains(admin.eval("read the page source", `document.documentElement.outerHTML`), "/invite?t=") {
@@ -288,16 +337,9 @@ func TestLogin(t *testing.T) {
 	}
 
 	// ---- 招待のやり直し: 前の招待と前のパスワードは使えなくなる ----
-	admin.do("open the accounts again", open(ops+"/accounts"), visible(`#accounts`))
-	href := admin.eval("find the account", fmt.Sprintf(`(() => { const a = [...document.querySelectorAll('#accounts a')].find(a => a.innerText.trim() === %q); return a ? a.getAttribute("href") : ""; })()`, email))
-	if !strings.HasPrefix(href, "/accounts/") {
-		t.Fatalf("the link to the account = %q", href)
-	}
-	admin.do("redo the invite", open(ops+href), visible(`button[commandfor="dialog-invite"]`), click(`button[commandfor="dialog-invite"]`),
-		visible(`#dialog-invite button[form="account-invite"]`), click(`#dialog-invite button[form="account-invite"]`), visible(`#invite-link input`))
-	redo := admin.value(`#invite-link input`)
-	if !strings.HasPrefix(redo, cust+"/invite?t=") || redo == link {
-		t.Fatalf("new invite link = %q", redo)
+	redo := redoInvite(t, admin, ops, cust, email)
+	if redo == link {
+		t.Fatal("the invite link did not change")
 	}
 	user.do("the used invite", open(link))
 	user.waitText("この招待は使えません")
