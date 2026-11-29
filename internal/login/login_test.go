@@ -48,6 +48,31 @@ func TestCheckPassword(t *testing.T) {
 	if got := CheckPassword("abc@example.com!", "abc@example.com"); got != PasswordHasEmail {
 		t.Errorf("whole address: %d", got)
 	}
+	// 漏えいしたデータベースから作った一覧（Pwdb）だけにあるものも断る。方針に合う 3,000 件以上を持つ（OWASP ASVS 6.2.4）。
+	if got := CheckPassword("aida2013sale", email); got != PasswordCommon {
+		t.Errorf("a password only in the Pwdb list: %d", got)
+	}
+	if n := len(common()); n < 3000 {
+		t.Errorf("common passwords: %d", n)
+	}
+	// 文脈の語（サービスの名前、テナントの名前）は、大文字・全角でも、4 文字以上なら断る（OWASP ASVS 6.2.11）。
+	for _, c := range []struct {
+		pw   string
+		ctx  []string
+		want PasswordProblem
+	}{
+		{"my-OSSBSS-password", ServiceWords, PasswordHasContext},
+		{"ｏｓｓｂｓｓ is my portal", ServiceWords, PasswordHasContext},
+		{"welcome to Acme Portal 1", []string{"Acme Portal"}, PasswordHasContext},
+		{"テナント甲の秘密の言葉です", []string{"テナント甲"}, PasswordHasContext},
+		{"abc is a short word here", []string{"abc"}, PasswordOK},
+		{"nothing related at all", []string{"Acme Portal", "", "  "}, PasswordOK},
+	} {
+		n, _ := NormalizePassword(c.pw)
+		if got := CheckPassword(n, email, c.ctx...); got != c.want {
+			t.Errorf("CheckPassword(%q, %q) = %d, want %d", c.pw, c.ctx, got, c.want)
+		}
+	}
 	// 全角の英数字は、NFKC で半角と同じになる（一覧とも照らせる）。
 	if n, _ := NormalizePassword("ｐａｓｓｗｏｒｄ１２３４"); n != "password1234" || CheckPassword(n, email) != PasswordCommon {
 		t.Errorf("full-width: %q", n)

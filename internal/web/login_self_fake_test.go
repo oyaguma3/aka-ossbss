@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/hex"
 	"slices"
 	"time"
 
@@ -20,13 +21,21 @@ func (f *fakeDB) sessionByID(id int64) *fakeLoginSession {
 	return nil
 }
 
-func (f *fakeDB) markVerified(account, session int64, now time.Time) error {
-	s := f.sessionByID(session)
-	if s == nil || s.AccountID != account || s.Kind != db.SessionFull {
-		return db.ErrNotFound
+func (f *fakeDB) markVerified(account, session int64, tokenHash []byte, now time.Time) error {
+	for k, s := range f.loginSessions {
+		if s.ID != session {
+			continue
+		}
+		if s.AccountID != account || s.Kind != db.SessionFull {
+			return db.ErrNotFound
+		}
+		// トークンを替える（前のクッキーの値では引けなくなる）。
+		s.VerifiedAt = now
+		delete(f.loginSessions, k)
+		f.loginSessions[hex.EncodeToString(tokenHash)] = s
+		return nil
 	}
-	s.VerifiedAt = now
-	return nil
+	return db.ErrNotFound
 }
 
 func (f *fakeDB) dropOthers(account, keep int64) int64 {
@@ -40,7 +49,7 @@ func (f *fakeDB) dropOthers(account, keep int64) int64 {
 	return n
 }
 
-func (f *fakeDB) PasswordReauth(_ context.Context, account, session, step int64, now time.Time) error {
+func (f *fakeDB) PasswordReauth(_ context.Context, account, session, step int64, tokenHash []byte, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.login.passwords[account]
@@ -51,10 +60,10 @@ func (f *fakeDB) PasswordReauth(_ context.Context, account, session, step int64,
 		return db.ErrReplay
 	}
 	c.TOTPLastStep = step
-	return f.markVerified(account, session, now)
+	return f.markVerified(account, session, tokenHash, now)
 }
 
-func (f *fakeDB) PasskeyReauth(_ context.Context, account, session int64, u db.PasskeyUse, now time.Time) (*db.PasskeyClone, error) {
+func (f *fakeDB) PasskeyReauth(_ context.Context, account, session int64, tokenHash []byte, u db.PasskeyUse, now time.Time) (*db.PasskeyClone, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i := slices.IndexFunc(f.login.passkeys[account], func(p db.Passkey) bool { return p.ID == u.ID })
@@ -70,7 +79,7 @@ func (f *fakeDB) PasskeyReauth(_ context.Context, account, session int64, u db.P
 	}
 	p.SignCount = max(p.SignCount, u.SignCount)
 	p.Flags, p.LastUsedAt = u.Flags, new(now)
-	return clone, f.markVerified(account, session, now)
+	return clone, f.markVerified(account, session, tokenHash, now)
 }
 
 func (f *fakeDB) ChangePassword(_ context.Context, account int64, hash string, keep int64, _ time.Time) (int64, error) {

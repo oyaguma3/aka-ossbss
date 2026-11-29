@@ -113,8 +113,12 @@ func TestSelf(t *testing.T) {
 
 	// ---- パスワードの変更（ほかのセッションは終わる）----
 	passwordLogin(phone, cust, email, password, c)
-	user.do("change the password", open(cust+"/me/password"), typeIn(`input[name="password"]`, changed), typeIn(`input[name="confirm"]`, changed),
-		submit(`form[action="/me/password"]`))
+	// 今のパスワードを間違えると変えられない（いつも求める）。
+	user.do("a wrong current password", open(cust+"/me/password"), typeIn(`input[name="current"]`, "wrong password 123"),
+		typeIn(`input[name="password"]`, changed), typeIn(`input[name="confirm"]`, changed), submit(`form[action="/me/password"]`))
+	user.waitText("今のパスワードが正しくありません")
+	user.do("change the password", open(cust+"/me/password"), typeIn(`input[name="current"]`, password),
+		typeIn(`input[name="password"]`, changed), typeIn(`input[name="confirm"]`, changed), submit(`form[action="/me/password"]`))
 	user.waitText("パスワードを変えました")
 	phone.do("the session after the change", open(cust+"/me"), visible(`form[action="/login"]`))
 	passwordLogin(phone, cust, email, changed, c)

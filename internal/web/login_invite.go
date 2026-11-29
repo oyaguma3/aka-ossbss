@@ -245,7 +245,7 @@ func (h *Handler) enrollPassword(w http.ResponseWriter, r *http.Request) {
 	confirm, _ := login.NormalizePassword(r.PostFormValue("confirm"))
 	problem := login.PasswordInvalid
 	if okPassword {
-		problem = login.CheckPassword(password, u.Email)
+		problem = login.CheckPassword(password, u.Email, h.contextWords(u)...)
 	}
 	d.Errors.check(problem == login.PasswordOK, "password", problem.Message())
 	d.Errors.check(problem != login.PasswordOK || password == confirm, "confirm", "2 つの欄のパスワードが違います。")

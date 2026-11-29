@@ -26,7 +26,7 @@ func verifiedAt(t *testing.T, d *DB, token string) time.Time {
 	return s.VerifiedAt
 }
 
-// TestReauth は、再確認がセッションの直近の本人確認の時刻だけを更新し、確認コードの使い回しとほかの人のセッションを断ることを確かめる。
+// TestReauth は、再確認がセッションの直近の本人確認の時刻を更新してトークンを替え、確認コードの使い回しとほかの人のセッションを断ることを確かめる。
 func TestReauth(t *testing.T) {
 	d, _, a, b, _ := loginFixture(t)
 	ctx := t.Context()
@@ -38,7 +38,7 @@ func TestReauth(t *testing.T) {
 
 	// 使った枠と同じか前の枠は断る（何も変えない）。
 	for _, step := range []int64{99, 100} {
-		if err := d.PasswordReauth(ctx, a, sa, step, later); !errors.Is(err, ErrReplay) {
+		if err := d.PasswordReauth(ctx, a, sa, step, hashOf("x"), later); !errors.Is(err, ErrReplay) {
 			t.Errorf("step %d: %v", step, err)
 		}
 	}
@@ -46,27 +46,33 @@ func TestReauth(t *testing.T) {
 		t.Errorf("verified after a replay = %v", v)
 	}
 	// ほかの人のセッションは更新しない（枠も進めない）。
-	if err := d.PasswordReauth(ctx, a, sb, 101, later); !errors.Is(err, ErrNotFound) {
+	if err := d.PasswordReauth(ctx, a, sb, 101, hashOf("x"), later); !errors.Is(err, ErrNotFound) {
 		t.Errorf("other's session: %v", err)
 	}
 	if n := count(t, d, "SELECT totp_last_step FROM account_passwords WHERE account_id = $1", a); n != 100 {
 		t.Errorf("last step after a rejected reauth = %d", n)
 	}
-	// 通れば、今のセッションだけが新しくなり、枠が進む。
-	if err := d.PasswordReauth(ctx, a, sa, 101, later); err != nil {
+	// 通れば、今のセッションだけが新しくなり、枠が進む。トークンは替わり、前のトークンでは引けない（同じセッションの行のまま）。
+	if err := d.PasswordReauth(ctx, a, sa, 101, hashOf("sa-new"), later); err != nil {
 		t.Fatal(err)
 	}
-	if v := verifiedAt(t, d, "sa"); !v.Equal(later) {
+	if v := verifiedAt(t, d, "sa-new"); !v.Equal(later) {
 		t.Errorf("verified = %v", v)
+	}
+	if s, _, err := d.LoginSessionByToken(ctx, hashOf("sa-new")); err != nil || s.ID != sa {
+		t.Errorf("rotated session = %+v, %v", s, err)
+	}
+	if _, _, err := d.LoginSessionByToken(ctx, hashOf("sa")); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the old token still works: %v", err)
 	}
 	if v := verifiedAt(t, d, "sa2"); !v.Equal(loginT0) {
 		t.Errorf("other session verified = %v", v)
 	}
-	if err := d.PasswordReauth(ctx, a, sa, 101, later); !errors.Is(err, ErrReplay) {
+	if err := d.PasswordReauth(ctx, a, sa, 101, hashOf("y"), later); !errors.Is(err, ErrReplay) {
 		t.Errorf("same step again: %v", err)
 	}
 	// パスワードを持っていなければ ErrNotFound。
-	if err := d.PasswordReauth(ctx, b, sb, 200, later); !errors.Is(err, ErrNotFound) {
+	if err := d.PasswordReauth(ctx, b, sb, 200, hashOf("y"), later); !errors.Is(err, ErrNotFound) {
 		t.Errorf("no password: %v", err)
 	}
 
@@ -79,19 +85,19 @@ func TestReauth(t *testing.T) {
 		t.Fatal(err)
 	}
 	pb := ob.Passkeys[0].ID
-	if _, err := d.PasskeyReauth(ctx, a, sa, PasskeyUse{ID: pb, SignCount: 5, Flags: 0x05}, later); !errors.Is(err, ErrNotFound) {
+	if _, err := d.PasskeyReauth(ctx, a, sa, hashOf("z"), PasskeyUse{ID: pb, SignCount: 5, Flags: 0x05}, later); !errors.Is(err, ErrNotFound) {
 		t.Errorf("other's passkey: %v", err)
 	}
-	if clone, err := d.PasskeyReauth(ctx, b, sb, PasskeyUse{ID: pb, SignCount: 5, Flags: 0x05}, later); err != nil || clone != nil {
+	if clone, err := d.PasskeyReauth(ctx, b, sb, hashOf("sb-new"), PasskeyUse{ID: pb, SignCount: 5, Flags: 0x05}, later); err != nil || clone != nil {
 		t.Fatalf("passkey reauth = %v, %v", clone, err)
 	}
-	if v := verifiedAt(t, d, "sb"); !v.Equal(later) {
+	if v := verifiedAt(t, d, "sb-new"); !v.Equal(later) {
 		t.Errorf("passkey verified = %v", v)
 	}
 	if n := count(t, d, "SELECT sign_count FROM account_passkeys WHERE id = $1", pb); n != 5 {
 		t.Errorf("sign count = %d", n)
 	}
-	clone, err := d.PasskeyReauth(ctx, b, sb, PasskeyUse{ID: pb, SignCount: 5, Flags: 0x05}, later.Add(time.Minute))
+	clone, err := d.PasskeyReauth(ctx, b, sb, hashOf("sb-new2"), PasskeyUse{ID: pb, SignCount: 5, Flags: 0x05}, later.Add(time.Minute))
 	if err != nil || clone == nil || clone.Stored != 5 || clone.Got != 5 || clone.Count != 1 {
 		t.Errorf("clone = %+v, %v", clone, err)
 	}
@@ -104,7 +110,7 @@ func TestReauth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PasswordReauth(ctx, a, enroll.ID, 500, later); !errors.Is(err, ErrNotFound) {
+	if err := d.PasswordReauth(ctx, a, enroll.ID, 500, hashOf("w"), later); !errors.Is(err, ErrNotFound) {
 		t.Errorf("enroll session: %v", err)
 	}
 }

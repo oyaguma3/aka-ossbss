@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -274,7 +275,8 @@ func (h *Handler) reauthPassword(w http.ResponseWriter, r *http.Request) {
 		fail(db.AttemptFail, "code")
 		return
 	}
-	switch err := h.db.PasswordReauth(ctx, u.ID, s.ID, step, h.login.now()); {
+	value, hash := newToken()
+	switch err := h.db.PasswordReauth(ctx, u.ID, s.ID, step, hash, h.login.now()); {
 	case errors.Is(err, db.ErrReplay):
 		fail(db.AttemptFail, "replay")
 		return
@@ -285,6 +287,8 @@ func (h *Handler) reauthPassword(w http.ResponseWriter, r *http.Request) {
 		h.dbUnavailable(w, r, err)
 		return
 	}
+	// 再認証でトークンを替える（前のクッキーは使えなくなる）。
+	http.SetCookie(w, h.login.sessionCookie(value, s.ExpiresAt))
 	h.attempt(r, db.LoginAttempt{Email: u.Email, Path: db.AttemptReauth, Result: db.AttemptOK}, u)
 	seeOther(w, r, next)
 }
@@ -376,7 +380,8 @@ func (h *Handler) reauthPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 			used = p
 		}
 	}
-	clone, err := h.db.PasskeyReauth(ctx, u.ID, s.ID, db.PasskeyUse{ID: used.ID, SignCount: res.SignCount, Flags: res.Flags}, h.login.now())
+	value, hash := newToken()
+	clone, err := h.db.PasskeyReauth(ctx, u.ID, s.ID, hash, db.PasskeyUse{ID: used.ID, SignCount: res.SignCount, Flags: res.Flags}, h.login.now())
 	switch {
 	case errors.Is(err, db.ErrNotFound):
 		fail("gone", nil)
@@ -391,6 +396,7 @@ func (h *Handler) reauthPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 			"account", u.ID, "passkey", used.ID, "stored", clone.Stored, "got", clone.Got, "count", clone.Count)
 		h.recordAs(r, u, auditPasskeyClone, map[string]any{"passkey": used.Name, "stored": clone.Stored, "got": clone.Got, "count": clone.Count})
 	}
+	http.SetCookie(w, h.login.sessionCookie(value, s.ExpiresAt))
 	h.attempt(r, db.LoginAttempt{Email: u.Email, Path: db.AttemptPasskey, Result: db.AttemptOK, Reason: "reauth"}, u)
 	writeJSON(w, http.StatusOK, passkeyReply{Redirect: f.Next})
 }
@@ -403,6 +409,12 @@ type mePasswordData struct {
 	Add    bool
 	Errors fieldErrors
 	Error  string
+}
+
+// contextWords は、パスワードに含めてはいけない文脈の語（このサービスの語、認証アプリに出る表示名、利用者のテナントの名前。
+// OWASP ASVS 6.2.11）。
+func (h *Handler) contextWords(u db.Account) []string {
+	return append(slices.Clone(login.ServiceWords), h.login.displayName, u.TenantName)
 }
 
 // passwordCred は、利用者のパスワード＋確認コード（なければ nil）を返す。
@@ -440,7 +452,7 @@ func (h *Handler) checkNewPassword(w http.ResponseWriter, r *http.Request, u db.
 	confirm, _ := login.NormalizePassword(r.PostFormValue("confirm"))
 	problem := login.PasswordInvalid
 	if okPassword {
-		problem = login.CheckPassword(password, u.Email)
+		problem = login.CheckPassword(password, u.Email, h.contextWords(u)...)
 	}
 	d.Errors.check(problem == login.PasswordOK, "password", problem.Message())
 	d.Errors.check(problem != login.PasswordOK || password == confirm, "confirm", "2 つの欄のパスワードが違います。")
@@ -460,6 +472,9 @@ func (h *Handler) mePasswordChange(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := parseForm(w, r); err != nil {
 		h.renderError(w, r, http.StatusBadRequest, "フォームを読めません。画面を開き直してください。")
+		return
+	}
+	if !h.checkCurrentPassword(w, r, u) {
 		return
 	}
 	password, ok := h.checkNewPassword(w, r, u, false)
@@ -485,6 +500,49 @@ func (h *Handler) mePasswordChange(w http.ResponseWriter, r *http.Request) {
 	h.record(r, auditPasswordChange, u.Email, u.TenantID, map[string]any{"dropped_sessions": n})
 	seeOther(w, r, "/me?done=password")
 }
+
+// checkCurrentPassword は、パスワードの変更のフォームの今のパスワードを確かめる（再確認の後でも、いつも求める。OWASP ASVS 6.2.3）。
+// 誤りは再確認の失敗と同じく試行の表（道 reauth）に残して締め出しに数え、締め出しの間は正しくても通さない。誤りなら画面を返して false。
+func (h *Handler) checkCurrentPassword(w http.ResponseWriter, r *http.Request, u db.Account) bool {
+	ctx, cancel := dbContext(r)
+	defer cancel()
+	locks, err := h.db.LoginLocks(ctx, u.Email, remoteUnit(h.clientIP(r)), h.login.now())
+	if err != nil {
+		h.dbUnavailable(w, r, err)
+		return false
+	}
+	_, cred, err := h.db.PasswordByAccount(ctx, u.ID)
+	switch {
+	case err != nil:
+		h.dbUnavailable(w, r, err)
+		return false
+	case cred == nil:
+		seeOther(w, r, "/me")
+		return false
+	}
+	fail := func(result, reason string) bool {
+		h.attempt(r, db.LoginAttempt{Email: u.Email, Path: db.AttemptReauth, Result: result, Reason: reason}, u)
+		h.render(w, r, http.StatusUnprocessableEntity, "me_password", "パスワード", mePasswordData{Email: u.Email,
+			Errors: fieldErrors{"current": msgCurrentPassword}, Error: "入力を確かめてください。"})
+		return false
+	}
+	if locks.Any() {
+		return fail(db.AttemptLocked, "locked")
+	}
+	current, _ := login.NormalizePassword(r.PostFormValue("current"))
+	ok, _, err := h.login.hasher.Verify(r.Context(), current, cred.Hash)
+	switch {
+	case errors.Is(err, login.ErrBusy):
+		h.loginBusy(w, r)
+		return false
+	case err != nil || !ok:
+		return fail(db.AttemptFail, "current_password")
+	}
+	return true
+}
+
+// msgCurrentPassword は、パスワードの変更の今のパスワードの誤りの文。
+const msgCurrentPassword = "今のパスワードが正しくありません。続けて間違えると、しばらく変えられなくなります。"
 
 // mePasswordAdd は、パスキーだけの利用者がパスワードを決め、確認コードの登録の画面へ進む（まだ保存しない）。
 func (h *Handler) mePasswordAdd(w http.ResponseWriter, r *http.Request) {
@@ -822,7 +880,7 @@ func (h *Handler) mePasskeyRemove(w http.ResponseWriter, r *http.Request) {
 // meSessionRevoke は、自分のセッションを 1 つ終える（今のセッションはログアウトで終える）。
 func (h *Handler) meSessionRevoke(w http.ResponseWriter, r *http.Request) {
 	u, s, ok := h.selfFrom(w, r)
-	if !ok {
+	if !ok || !h.requireRecent(w, r, s, "/me") {
 		return
 	}
 	id, ok := pathID(r)
@@ -851,7 +909,7 @@ func (h *Handler) meSessionRevoke(w http.ResponseWriter, r *http.Request) {
 // meSessionsRevokeOthers は、今のセッション以外を全部終える。
 func (h *Handler) meSessionsRevokeOthers(w http.ResponseWriter, r *http.Request) {
 	u, s, ok := h.selfFrom(w, r)
-	if !ok {
+	if !ok || !h.requireRecent(w, r, s, "/me") {
 		return
 	}
 	ctx, cancel := dbContext(r)

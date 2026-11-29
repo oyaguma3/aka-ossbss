@@ -45,6 +45,8 @@ const (
 	PasswordCommon
 	// PasswordHasEmail は、自分のメールアドレスか、その @ の前の部分を含む。
 	PasswordHasEmail
+	// PasswordHasContext は、サービスや組織の名前（文脈の語）を含む（OWASP ASVS 6.1.2・6.2.11）。
+	PasswordHasContext
 )
 
 // Message は利用者に出す文（PasswordOK は空）。
@@ -60,6 +62,8 @@ func (p PasswordProblem) Message() string {
 		return "よく使われているパスワードです。ほかのパスワードにしてください。"
 	case PasswordHasEmail:
 		return "メールアドレスを含むパスワードは使えません。ほかのパスワードにしてください。"
+	case PasswordHasContext:
+		return "サービスや組織の名前を含むパスワードは使えません。ほかのパスワードにしてください。"
 	}
 	return ""
 }
@@ -73,12 +77,21 @@ func NormalizePassword(s string) (string, bool) {
 	return norm.NFKC.String(s), true
 }
 
+// ContextWordMin は、文脈の語として使う長さの下限（文字）。
+const ContextWordMin = 4
+
+// ServiceWords は、どのパスワードにも含めてはいけない、このサービスの語（表示名とテナントの名前は呼び出し側が足す）。
+var ServiceWords = []string{"ossbss"}
+
 // emailLocalMin は、@ の前の部分を「含んではいけない」とみなす長さの下限（1〜3 文字の短い名前で、ほとんどのパスワードを断らないため）。
 const emailLocalMin = 4
 
 // CheckPassword は、NFKC にそろえたパスワードが方針（設計概要 §5.3）に合うかを確かめる。email は利用者のメールアドレス（小文字）。
 // 文字の種類は強制しない。空白と日本語も使える。
-func CheckPassword(normalized, email string) PasswordProblem {
+//
+// context は文脈の語（サービスの表示名、テナントの名前など）。NFKC にそろえて小文字にし、ContextWordMin 文字以上のものだけを
+// 「含んではいけない」語として使う（短い語で、ほとんどのパスワードを断らないため）。
+func CheckPassword(normalized, email string, context ...string) PasswordProblem {
 	if !utf8.ValidString(normalized) || strings.ContainsFunc(normalized, unicode.IsControl) {
 		return PasswordInvalid
 	}
@@ -97,6 +110,12 @@ func CheckPassword(normalized, email string) PasswordProblem {
 		local, _, _ := strings.Cut(email, "@")
 		if strings.Contains(lower, email) || (len(local) >= emailLocalMin && strings.Contains(lower, local)) {
 			return PasswordHasEmail
+		}
+	}
+	for _, w := range context {
+		w = strings.ToLower(norm.NFKC.String(strings.TrimSpace(w)))
+		if utf8.RuneCountInString(w) >= ContextWordMin && strings.Contains(lower, w) {
+			return PasswordHasContext
 		}
 	}
 	return PasswordOK

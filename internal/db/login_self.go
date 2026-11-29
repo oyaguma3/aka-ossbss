@@ -17,10 +17,11 @@ var ErrLastMethod = errors.New("the last login method cannot be removed")
 
 // ---- 再確認（設計概要 §5.6。LG12） ----
 
-// markVerified は、トランザクションの中で、セッション sessionID（持ち主が accountID の完全なセッション）の直近の本人確認の時刻を now にする。
-func markVerified(ctx context.Context, tx pgx.Tx, accountID, sessionID int64, now time.Time) error {
-	tag, err := tx.Exec(ctx, "UPDATE login_sessions SET verified_at = $3 WHERE id = $1 AND account_id = $2 AND kind = $4",
-		sessionID, accountID, now, SessionFull)
+// markVerified は、トランザクションの中で、セッション sessionID（持ち主が accountID の完全なセッション）の直近の本人確認の時刻を now にし、
+// トークンを tokenHash（新しいトークンの SHA-256）に替える（再認証でトークンを替え、前のトークンを使えなくする。OWASP ASVS 7.2.4）。
+func markVerified(ctx context.Context, tx pgx.Tx, accountID, sessionID int64, tokenHash []byte, now time.Time) error {
+	tag, err := tx.Exec(ctx, "UPDATE login_sessions SET verified_at = $3, token_hash = $5 WHERE id = $1 AND account_id = $2 AND kind = $4",
+		sessionID, accountID, now, SessionFull, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -31,8 +32,8 @@ func markVerified(ctx context.Context, tx pgx.Tx, accountID, sessionID int64, no
 }
 
 // PasswordReauth は、パスワード＋確認コードでの再確認を記録する。確認コードの時間の枠を進め（進まなければ ErrReplay）、
-// 今のセッションの直近の本人確認の時刻を更新する。資格情報かセッションがなければ ErrNotFound。
-func (d *DB) PasswordReauth(ctx context.Context, accountID, sessionID, step int64, now time.Time) error {
+// 今のセッションの直近の本人確認の時刻を更新してトークンを tokenHash に替える。資格情報かセッションがなければ ErrNotFound。
+func (d *DB) PasswordReauth(ctx context.Context, accountID, sessionID, step int64, tokenHash []byte, now time.Time) error {
 	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		var last int64
 		if err := tx.QueryRow(ctx, "SELECT totp_last_step FROM account_passwords WHERE account_id = $1 FOR UPDATE", accountID).Scan(&last); err != nil {
@@ -47,7 +48,7 @@ func (d *DB) PasswordReauth(ctx context.Context, accountID, sessionID, step int6
 		if _, err := tx.Exec(ctx, "UPDATE account_passwords SET totp_last_step = $2 WHERE account_id = $1", accountID, step); err != nil {
 			return err
 		}
-		return markVerified(ctx, tx, accountID, sessionID, now)
+		return markVerified(ctx, tx, accountID, sessionID, tokenHash, now)
 	})
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrReplay):
@@ -59,15 +60,16 @@ func (d *DB) PasswordReauth(ctx context.Context, accountID, sessionID, step int6
 }
 
 // PasskeyReauth は、パスキーでの再確認を記録する。ログインと同じく署名カウンター・旗・最後に使った時刻を書き戻し
-// （複製の疑いは印を付けて返す）、今のセッションの直近の本人確認の時刻を更新する。パスキーかセッションがなければ ErrNotFound。
-func (d *DB) PasskeyReauth(ctx context.Context, accountID, sessionID int64, u PasskeyUse, now time.Time) (*PasskeyClone, error) {
+// （複製の疑いは印を付けて返す）、今のセッションの直近の本人確認の時刻を更新してトークンを tokenHash に替える。
+// パスキーかセッションがなければ ErrNotFound。
+func (d *DB) PasskeyReauth(ctx context.Context, accountID, sessionID int64, tokenHash []byte, u PasskeyUse, now time.Time) (*PasskeyClone, error) {
 	var clone *PasskeyClone
 	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		var err error
 		if clone, err = usePasskey(ctx, tx, accountID, u, now); err != nil {
 			return err
 		}
-		return markVerified(ctx, tx, accountID, sessionID, now)
+		return markVerified(ctx, tx, accountID, sessionID, tokenHash, now)
 	})
 	switch {
 	case errors.Is(err, ErrNotFound):

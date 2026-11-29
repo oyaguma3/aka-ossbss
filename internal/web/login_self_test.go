@@ -179,6 +179,15 @@ func TestReauthRequired(t *testing.T) {
 	if w.Code != http.StatusSeeOther || location(w) != "/me/password" {
 		t.Fatalf("reauth: %d %s %s", w.Code, location(w), w.Body.String())
 	}
+	// 再認証でトークンが替わる（前のクッキーは使えない。OWASP ASVS 7.2.4）。
+	old := cur
+	cur = setCookies(w)[sessionCookieName]
+	if cur == "" || cur == old {
+		t.Fatalf("the session token was not rotated")
+	}
+	if _, ok := e.sessionOf(old); ok {
+		t.Error("the old token still works")
+	}
 	if s, _ := e.sessionOf(cur); !s.VerifiedAt.Equal(e.now) {
 		t.Errorf("verified at = %v", s.VerifiedAt)
 	}
@@ -211,7 +220,11 @@ func TestReauthPasswordFailures(t *testing.T) {
 	secret := e.give("a@example.com", goodPassword)
 	cur := e.stale("a@example.com")
 	reauth := func(password, code string) *httptest.ResponseRecorder {
-		return e.me("POST", "/me/reauth", cur, "", url.Values{"password": {password}, "code": {code}, "next": {"/me"}})
+		w := e.me("POST", "/me/reauth", cur, "", url.Values{"password": {password}, "code": {code}, "next": {"/me"}})
+		if c := setCookies(w)[sessionCookieName]; c != "" {
+			cur = c
+		}
+		return w
 	}
 
 	// 確認コードの使い回しは断る（1 回目で使用済みになる）。
@@ -255,7 +268,6 @@ func TestReauthPasskey(t *testing.T) {
 	pk := e.withPasskey("a@example.com", auth, "家の PC")
 	e.withPasskey("b@example.com", other, "")
 	cur := e.stale("a@example.com")
-	sess := map[string]string{sessionCookieName: cur}
 
 	// 画面にはパスキーだけ（パスワードを持っていない）。
 	w := e.me("GET", "/me/reauth?next=/me", cur, "", nil)
@@ -263,14 +275,18 @@ func TestReauthPasskey(t *testing.T) {
 		t.Fatalf("reauth page: %s", body)
 	}
 	begin := func() *httptest.ResponseRecorder {
-		w := e.postJSON("/me/reauth/passkey/begin", sess, []byte(`{"next":"/me/password/add"}`))
+		w := e.postJSON("/me/reauth/passkey/begin", map[string]string{sessionCookieName: cur}, []byte(`{"next":"/me/password/add"}`))
 		if w.Code != http.StatusOK {
 			t.Fatalf("begin: %d %s", w.Code, w.Body.String())
 		}
 		return w
 	}
 	finish := func(b *httptest.ResponseRecorder, body []byte) *httptest.ResponseRecorder {
-		return e.postJSON("/me/reauth/passkey/finish", map[string]string{sessionCookieName: cur, flowCookieName: setCookies(b)[flowCookieName]}, body)
+		w := e.postJSON("/me/reauth/passkey/finish", map[string]string{sessionCookieName: cur, flowCookieName: setCookies(b)[flowCookieName]}, body)
+		if c := setCookies(w)[sessionCookieName]; c != "" {
+			cur = c
+		}
+		return w
 	}
 
 	// options には、その人のパスキーだけが入る。
@@ -309,9 +325,13 @@ func TestReauthPasskey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	old := cur
 	w = finish(b, body)
 	if r := replyOf(t, w); w.Code != http.StatusOK || r.Redirect != "/me/password/add" {
 		t.Fatalf("reauth: %d %+v", w.Code, r)
+	}
+	if _, ok := e.sessionOf(old); ok || cur == old {
+		t.Error("the session token was not rotated")
 	}
 	if s, _ := e.sessionOf(cur); !s.VerifiedAt.Equal(e.now) {
 		t.Errorf("verified at = %v", s.VerifiedAt)
@@ -347,15 +367,31 @@ func TestMePasswordChange(t *testing.T) {
 	bs := e.fresh("b@example.com")
 
 	for _, f := range []url.Values{
-		{"password": {"short"}, "confirm": {"short"}},
-		{"password": {newPassword}, "confirm": {newPassword + "x"}},
-		{"password": {"a@example.com 2026 x"}, "confirm": {"a@example.com 2026 x"}},
+		{"current": {goodPassword}, "password": {"short"}, "confirm": {"short"}},
+		{"current": {goodPassword}, "password": {newPassword}, "confirm": {newPassword + "x"}},
+		{"current": {goodPassword}, "password": {"a@example.com 2026 x"}, "confirm": {"a@example.com 2026 x"}},
+		// 文脈の語（このサービスの語、テナントの名前）を含むもの。
+		{"current": {goodPassword}, "password": {"my ossbss password 1"}, "confirm": {"my ossbss password 1"}},
+		{"current": {goodPassword}, "password": {"テナントA の鍵です 12"}, "confirm": {"テナントA の鍵です 12"}},
 	} {
 		if w := e.me("POST", "/me/password", cur, "", f); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "入力を確かめてください") {
 			t.Errorf("%v: %d", f, w.Code)
 		}
 	}
-	w := e.me("POST", "/me/password", cur, "", url.Values{"password": {newPassword}, "confirm": {newPassword}})
+	// 今のパスワードは、再確認の後でもいつも求める（OWASP ASVS 6.2.3）。誤りは再確認の失敗として締め出しに数える。
+	for _, cur0 := range []string{"", "wrong password 123"} {
+		w := e.me("POST", "/me/password", cur, "", url.Values{"current": {cur0}, "password": {newPassword}, "confirm": {newPassword}})
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), msgCurrentPassword) {
+			t.Errorf("current %q: %d", cur0, w.Code)
+		}
+	}
+	if n := e.reauthAttempts(db.AttemptReauth, db.AttemptFail); n != 2 {
+		t.Errorf("failures = %d", n)
+	}
+	if ok, _, _ := e.hasher.Verify(t.Context(), goodPassword, e.passwordOf("a@example.com").Hash); !ok {
+		t.Fatal("the password changed with a wrong current password")
+	}
+	w := e.me("POST", "/me/password", cur, "", url.Values{"current": {goodPassword}, "password": {newPassword}, "confirm": {newPassword}})
 	if w.Code != http.StatusSeeOther || location(w) != "/me?done=password" {
 		t.Fatalf("change: %d %s", w.Code, w.Body.String())
 	}
@@ -381,6 +417,28 @@ func TestMePasswordChange(t *testing.T) {
 	// パスワードを持っていなければ、変更の画面ではなく自分の画面へ。
 	if w := e.me("GET", "/me/password", e.fresh("b@example.com"), "", nil); w.Code != http.StatusSeeOther || location(w) != "/me" {
 		t.Errorf("no password: %d %s", w.Code, location(w))
+	}
+}
+
+// TestMePasswordChangeLocked は、締め出しの間は、変更のフォームの今のパスワードが正しくても通さないことを確かめる。
+func TestMePasswordChangeLocked(t *testing.T) {
+	e := newLoginEnv(t, loginOrigin)
+	e.give("a@example.com", goodPassword)
+	cur := e.fresh("a@example.com")
+	form := func(current string) url.Values {
+		return url.Values{"current": {current}, "password": {newPassword}, "confirm": {newPassword}}
+	}
+	for range 5 {
+		e.me("POST", "/me/password", cur, "", form("wrong password 123"))
+	}
+	if !e.db.locked("email", "a@example.com", e.now) {
+		t.Fatal("not locked")
+	}
+	if w := e.me("POST", "/me/password", cur, "", form(goodPassword)); w.Code != http.StatusUnprocessableEntity || e.reauthAttempts(db.AttemptReauth, db.AttemptLocked) != 1 {
+		t.Errorf("locked: %d", w.Code)
+	}
+	if ok, _, _ := e.hasher.Verify(t.Context(), goodPassword, e.passwordOf("a@example.com").Hash); !ok {
+		t.Error("the password changed during the lock")
 	}
 }
 
@@ -632,6 +690,17 @@ func TestMeSessions(t *testing.T) {
 	bs := e.fresh("b@example.com")
 	idOf := func(c string) string { s, _ := e.sessionOf(c); return strconv.FormatInt(s.ID, 10) }
 
+	// 打ち切りも、直近の本人確認から 10 分の内だけ（OWASP ASVS 7.5.2）。
+	old := e.stale("a@example.com")
+	for _, path := range []string{"/me/sessions/" + idOf(s2) + "/revoke", "/me/sessions/revoke-others"} {
+		if w := e.me("POST", path, old, "", url.Values{}); w.Code != http.StatusSeeOther || location(w) != reauthURL("/me") {
+			t.Errorf("%s without a recent check: %d %s", path, w.Code, location(w))
+		}
+	}
+	if _, ok := e.sessionOf(s2); !ok {
+		t.Fatal("revoked without a recent check")
+	}
+	e.me("POST", "/me/sessions/"+idOf(old)+"/revoke", cur, "", url.Values{})
 	if w := e.me("POST", "/me/sessions/"+idOf(cur)+"/revoke", cur, "", url.Values{}); w.Code != http.StatusConflict {
 		t.Errorf("revoke the current: %d", w.Code)
 	}

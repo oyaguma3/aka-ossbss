@@ -50,8 +50,8 @@ type DB interface {
 	PasskeyOwnerByHandle(ctx context.Context, userHandle []byte) (db.PasskeyOwner, error)
 	AddPasskey(ctx context.Context, a db.PasskeyAdd) (string, error)
 	// 再確認、自分の画面、管理者の画面のログインの状態（設計概要 §5.6・§5.7。手順 ④）。
-	PasswordReauth(ctx context.Context, accountID, sessionID, step int64, now time.Time) error
-	PasskeyReauth(ctx context.Context, accountID, sessionID int64, u db.PasskeyUse, now time.Time) (*db.PasskeyClone, error)
+	PasswordReauth(ctx context.Context, accountID, sessionID, step int64, tokenHash []byte, now time.Time) error
+	PasskeyReauth(ctx context.Context, accountID, sessionID int64, tokenHash []byte, u db.PasskeyUse, now time.Time) (*db.PasskeyClone, error)
 	ChangePassword(ctx context.Context, accountID int64, hash string, keep int64, now time.Time) (int64, error)
 	ReplaceTOTP(ctx context.Context, t db.TOTPReplace) (int64, error)
 	AddPassword(ctx context.Context, p db.PasswordSet) error
