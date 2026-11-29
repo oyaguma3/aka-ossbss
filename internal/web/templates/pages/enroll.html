@@ -2,31 +2,53 @@
 {{with .Data -}}
 <div class="card bg-base-100 shadow max-w-xl mx-auto">
   <div class="card-body">
-    <h1 class="card-title">ログインの登録（1 / 2）: パスワード</h1>
+    <h1 class="card-title">ログインの登録</h1>
     {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
-    <p class="text-sm"><strong>{{.Email}}</strong> のパスワードを決めます。次の画面で、認証アプリ（確認コード）を登録します。</p>
-    <ul class="text-sm list-disc pl-5">
-      <li>12 文字以上（128 文字まで）。文字の種類は問いません。空白や日本語も使えます。</li>
-      <li>よく使われているパスワードと、メールアドレスを含むものは使えません。</li>
-    </ul>
-    <form method="post" action="/enroll/password" class="flex flex-col gap-2" autocomplete="off">
-      {{/* パスワードの管理の道具が、利用者名と組で保存できるようにする。 */ -}}
-      <input type="email" name="email" value="{{.Email}}" autocomplete="username" readonly class="hidden">
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">パスワード</legend>
-        <input type="password" name="password" class="input w-full{{if .Errors.password}} input-error{{end}}" autocomplete="new-password" required autofocus>
-        {{template "field-error" .Errors.password}}
-      </fieldset>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">パスワード（もう一度）</legend>
-        <input type="password" name="confirm" class="input w-full{{if .Errors.confirm}} input-error{{end}}" autocomplete="new-password" required>
-        {{template "field-error" .Errors.confirm}}
-      </fieldset>
-      <div class="card-actions justify-end mt-2">
-        <button type="submit" class="btn btn-primary">次へ</button>
-      </div>
-    </form>
+    <p class="text-sm"><strong>{{.Email}}</strong> のログインの方法を、次のどちらか 1 つ登録します。もう一方は、ログインした後に自分の画面で足せます。</p>
+    {{- /* パスキーの登録は、ブラウザーが対応しているときだけ passkey.js が出す（LI3-2）。 */}}
+    <section data-passkey hidden class="flex flex-col gap-2">
+      <h2 class="font-bold mt-2">パスキーで登録する</h2>
+      <p class="text-sm">この端末（またはセキュリティキー、スマートフォン）にパスキーを作ります。ログインのときは、端末の PIN や指紋・顔で本人確認をします。パスワードは要りません。</p>
+      <div data-passkey-error role="alert" class="alert alert-error" hidden><span></span></div>
+      <form data-passkey-enroll="/enroll/passkey" class="flex flex-col gap-2" autocomplete="off">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">パスキーの名前（任意）</legend>
+          <input type="text" name="name" class="input w-full" maxlength="40" placeholder="パスキー 1">
+          <p class="label">どの端末のパスキーか分かる名前（例「仕事の PC」）。空なら「パスキー 1」になります。</p>
+        </fieldset>
+        <div class="card-actions justify-end">
+          <button type="submit" class="btn btn-primary">パスキーを登録する</button>
+        </div>
+      </form>
+      <div class="divider text-sm">または</div>
+    </section>
+    <section class="flex flex-col gap-2">
+      <h2 class="font-bold mt-2">パスワードと確認コードで登録する（1 / 2）: パスワード</h2>
+      <p class="text-sm">パスワードを決めます。次の画面で、認証アプリ（確認コード）を登録します。</p>
+      <ul class="text-sm list-disc pl-5">
+        <li>12 文字以上（128 文字まで）。文字の種類は問いません。空白や日本語も使えます。</li>
+        <li>よく使われているパスワードと、メールアドレスを含むものは使えません。</li>
+      </ul>
+      <form method="post" action="/enroll/password" class="flex flex-col gap-2" autocomplete="off">
+        {{/* パスワードの管理の道具が、利用者名と組で保存できるようにする。 */ -}}
+        <input type="email" name="email" value="{{.Email}}" autocomplete="username" readonly class="hidden">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">パスワード</legend>
+          <input type="password" name="password" class="input w-full{{if .Errors.password}} input-error{{end}}" autocomplete="new-password" required>
+          {{template "field-error" .Errors.password}}
+        </fieldset>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">パスワード（もう一度）</legend>
+          <input type="password" name="confirm" class="input w-full{{if .Errors.confirm}} input-error{{end}}" autocomplete="new-password" required>
+          {{template "field-error" .Errors.confirm}}
+        </fieldset>
+        <div class="card-actions justify-end mt-2">
+          <button type="submit" class="btn btn-primary">次へ</button>
+        </div>
+      </form>
+    </section>
   </div>
 </div>
+<script src="{{asset "passkey.js"}}" defer></script>
 {{- end}}
 {{- end}}

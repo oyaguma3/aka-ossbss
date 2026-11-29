@@ -19,7 +19,15 @@
         <button type="submit" class="btn btn-primary">ログイン</button>
       </div>
     </form>
+    {{- /* パスキーのボタンは、ブラウザーが対応しているときだけ passkey.js が出す（LI3-2）。 */}}
+    <div data-passkey hidden class="flex flex-col gap-2">
+      <div class="divider text-sm">または</div>
+      <div data-passkey-error role="alert" class="alert alert-error" hidden><span></span></div>
+      <button type="button" class="btn btn-outline" data-passkey-login="/login/passkey" data-next="{{.Next}}">パスキーでログイン</button>
+      <p class="text-xs text-base-content/70">メールアドレスとパスワードは入力せずに、端末の PIN や指紋・顔でログインします。</p>
+    </div>
   </div>
 </div>
+<script src="{{asset "passkey.js"}}" defer></script>
 {{- end}}
 {{- end}}

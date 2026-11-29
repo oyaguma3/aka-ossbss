@@ -45,6 +45,10 @@ type DB interface {
 	SetPassword(ctx context.Context, p db.PasswordSet) error
 	UpdatePasswordHash(ctx context.Context, accountID int64, old, new string) error
 	FinishLogin(ctx context.Context, f db.LoginFinish) (db.LoginFinished, error)
+	// パスキー（設計概要 §5.3。手順 ③）。
+	PasskeyOwner(ctx context.Context, accountID int64) (db.PasskeyOwner, error)
+	PasskeyOwnerByHandle(ctx context.Context, userHandle []byte) (db.PasskeyOwner, error)
+	AddPasskey(ctx context.Context, a db.PasskeyAdd) (string, error)
 	LoginLocks(ctx context.Context, email, remote string, now time.Time) (db.LoginLocked, error)
 	RecordLoginAttempt(ctx context.Context, a db.LoginAttempt, rules db.LockRules) (db.LoginLocked, error)
 	PutLoginFlow(ctx context.Context, tokenHash []byte, f db.LoginFlow) error
@@ -281,12 +285,16 @@ func (h *Handler) routes(e entrance) http.Handler {
 		mux.HandleFunc("POST /login", h.loginSubmit)
 		mux.HandleFunc("GET /login/totp", h.loginTOTPPage)
 		mux.HandleFunc("POST /login/totp", h.loginTOTPSubmit)
+		mux.HandleFunc("POST /login/passkey/begin", h.passkeyLoginBegin)
+		mux.HandleFunc("POST /login/passkey/finish", h.passkeyLoginFinish)
 		mux.HandleFunc("POST /logout", h.logout)
 		mux.HandleFunc("GET /invite", h.invitePage)
 		mux.HandleFunc("POST /invite", h.inviteUse)
 		mux.HandleFunc("GET /enroll", h.enrollPage)
 		mux.HandleFunc("POST /enroll/password", h.enrollPassword)
 		mux.HandleFunc("POST /enroll/totp", h.enrollTOTP)
+		mux.HandleFunc("POST /enroll/passkey/begin", h.passkeyEnrollBegin)
+		mux.HandleFunc("POST /enroll/passkey/finish", h.passkeyEnrollFinish)
 		authenticate = h.authenticateSession
 	}
 	cop := http.NewCrossOriginProtection()

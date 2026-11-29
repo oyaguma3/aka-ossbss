@@ -15,11 +15,12 @@ import (
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
+	"github.com/oyaguma3/aka-ossbss/internal/login"
 )
 
 // 顧客の入口（設計概要 §5.2〜§5.6）: テナントの利用者（A・B）が、aka-ossbss のログインで作ったセッションで入る。
 // このファイルは入口とセッションの確かめ・ログインの画面・ログアウト（手順 ①）。招待と登録は login_invite.go、
-// パスワード＋確認コードのログインと試行の制限は login_password.go（手順 ②）。パスキーは手順 ③ で足す。
+// パスワード＋確認コードのログインと試行の制限は login_password.go（手順 ②）。パスキーは login_passkey.go（手順 ③）。
 
 // LoginOptions は顧客の入口の設定。
 type LoginOptions struct {
@@ -56,6 +57,8 @@ type loginSetup struct {
 	hasher PasswordHasher
 	// displayName は認証アプリに出る名前。
 	displayName string
+	// passkeys はパスキーの儀式（RP ID は origin のホスト名）。
+	passkeys *login.Passkeys
 }
 
 // セッションのクッキーの名前（設計概要 §5.6）。https の origin では __Host-（Secure・Path=/・Domain なしをブラウザーが強制する）を付ける。
@@ -83,6 +86,9 @@ func newLogin(o LoginOptions) (*loginSetup, error) {
 		hasher: o.Hasher, displayName: cmp.Or(o.DisplayName, "aka-ossbss")}
 	if l.now == nil {
 		l.now = time.Now
+	}
+	if l.passkeys, err = login.NewPasskeys(o.Origin, l.displayName); err != nil {
+		return nil, fmt.Errorf("web: %w", err)
 	}
 	return l, nil
 }
@@ -257,9 +263,13 @@ func (h *Handler) authenticateSession(next http.Handler) http.Handler {
 	})
 }
 
-// openPath は、セッションがなくても通す顧客の入口のパスか（ログイン、確認コードの画面、ログアウト、招待の確認）。
+// openPath は、セッションがなくても通す顧客の入口のパスか（ログイン、確認コードの画面、パスキーのログイン、ログアウト、招待の確認）。
 func openPath(path string) bool {
-	return path == "/login" || path == "/login/totp" || path == "/logout" || path == "/invite"
+	switch path {
+	case "/login", "/login/totp", "/login/passkey/begin", "/login/passkey/finish", "/logout", "/invite":
+		return true
+	}
+	return false
 }
 
 type enrollKey struct{}
@@ -343,6 +353,9 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case q.Get("enrolled") != "":
 		d.Notice = "登録が済みました。ログインしてください。確認コードは、登録の確認に使ったものの次に出るコードを入力してください。"
+		if q.Get("enrolled") == "passkey" {
+			d.Notice = "登録が済みました。「パスキーでログイン」からログインしてください。"
+		}
 		// 登録の後は、メールアドレスを入れておく（1 回だけ）。
 		if c, err := r.Cookie(h.login.prefixed(hintCookie)); err == nil && authz.ValidEmail(c.Value) {
 			d.Email = c.Value
