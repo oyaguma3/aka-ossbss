@@ -99,13 +99,18 @@ jobs:
           ./aka-ossbss gen-client-cert -name ossbss-e2e > client.pem
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=aka-provisioner \
             -keyout server.key -out server.pem 2>/dev/null
-          OSSBSS_ADDR=127.0.0.1:18446 OSSBSS_DB_ADDR=127.0.0.1:5432 OSSBSS_DB_PASSWORD=ci-password \
-            OSSBSS_INITIAL_ADMIN_EMAIL=admin@example.com OSSBSS_DEV_USER_EMAIL=admin@example.com \
-            OSSBSS_PROVISIONER_URL=https://127.0.0.1:1/admin/v2 OSSBSS_PROVISIONER_TIMEOUT=1s \
-            OSSBSS_PROVISIONER_CLIENT_CERT=client.pem OSSBSS_PROVISIONER_SERVER_CERT=server.pem \
-            OSSBSS_AUDIT_DIR=./audit OSSBSS_KEK_FILE=./kek \
-            OSSBSS_LOGIN_ORIGIN=http://localhost:18447 OSSBSS_LOGIN_ADDR=127.0.0.1:18447 \
-            nohup ./aka-ossbss serve > server.log 2>&1 &
+          # 設定は後の段（KEK の入れ替え）でも使うので、ファイルに書いておく。
+          cat > env.sh <<'ENV'
+          export OSSBSS_ADDR=127.0.0.1:18446 OSSBSS_DB_ADDR=127.0.0.1:5432 OSSBSS_DB_PASSWORD=ci-password
+          export OSSBSS_INITIAL_ADMIN_EMAIL=admin@example.com OSSBSS_DEV_USER_EMAIL=admin@example.com
+          export OSSBSS_PROVISIONER_URL=https://127.0.0.1:1/admin/v2 OSSBSS_PROVISIONER_TIMEOUT=1s
+          export OSSBSS_PROVISIONER_CLIENT_CERT=client.pem OSSBSS_PROVISIONER_SERVER_CERT=server.pem
+          export OSSBSS_AUDIT_DIR=./audit OSSBSS_KEK_FILE=./kek
+          export OSSBSS_LOGIN_ORIGIN=http://localhost:18447 OSSBSS_LOGIN_ADDR=127.0.0.1:18447
+          ENV
+          . ./env.sh
+          nohup ./aka-ossbss serve > server.log 2>&1 &
+          echo $! > server.pid
           for i in $(seq 1 90); do
             curl -fsS -o /dev/null http://127.0.0.1:18446/healthz && break
             sleep 1
@@ -134,6 +139,28 @@ jobs:
             exit 1
           fi
           grep -q '"event_id":"LOGIN_LOCKED"' server.log
+      - name: KEK の入れ替えの往復（rotate-kek。運用ガイド 6.4）
+        # 通しで登録した利用者の確認コードの秘密の値を、新しい KEK で暗号化し直して戻す（どちらの向きも、前の KEK で全部を
+        # 復号できなければ何も変えずに失敗する）。違う KEK を今の KEK として渡すと失敗することも確かめる。
+        run: |
+          cd "$RUNNER_TEMP"
+          . ./env.sh
+          pid=$(cat server.pid)
+          kill "$pid"
+          while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+          ./aka-ossbss gen-kek -out kek2 > /dev/null 2>&1
+          ./aka-ossbss gen-kek -out wrong > /dev/null 2>&1
+          if ./aka-ossbss rotate-kek -old wrong -new kek2 > bad.txt 2>&1; then
+            echo "違う KEK で入れ替えられました"
+            exit 1
+          fi
+          grep -q 'cannot decrypt with the old KEK' bad.txt
+          ./aka-ossbss rotate-kek -old kek -new kek2 > r1.txt
+          n=$(sed -nE 's/^re-encrypted ([0-9]+) TOTP secret.*/\1/p' r1.txt)
+          echo "re-encrypted: $n"
+          test "$n" -gt 0
+          ./aka-ossbss rotate-kek -old kek2 -new kek > r2.txt
+          grep -q "^re-encrypted $n TOTP secret" r2.txt
       - name: サーバーのログ（失敗時）
         if: failure()
         run: cat "$RUNNER_TEMP/server.log" || true
@@ -292,6 +319,24 @@ jobs:
           docker compose exec -T aka-ossbss /aka-ossbss healthcheck
           # ホストにポートを公開しない
           test -z "$(docker compose ps --format '{{.Publishers}}' | grep -v '^\[\]$' | grep -E '0\.0\.0\.0|127\.0\.0\.1' || true)"
+      - name: KEK の入れ替え（運用ガイド 6.4 の手順）
+        run: |
+          docker compose logs aka-ossbss | grep '"msg":"kek"' | tail -n 1 | grep -oE '"kek_id":"[^"]+"' > kek-before.txt
+          docker compose stop aka-ossbss
+          sudo sh -c 'umask 077; openssl rand -hex 32 > secrets/kek.new' && sudo chown 65532:65532 secrets/kek.new
+          docker compose run --rm --no-deps -T -v ./secrets/kek.new:/run/secrets/kek.new:ro aka-ossbss rotate-kek -old /run/secrets/kek -new /run/secrets/kek.new > rotate.txt
+          grep -q '^re-encrypted 0 TOTP secret' rotate.txt
+          sudo mv secrets/kek.new secrets/kek
+          docker compose up -d --wait --wait-timeout 180 --force-recreate aka-ossbss
+          docker compose logs aka-ossbss | grep '"msg":"kek"' | tail -n 1 | grep -oE '"kek_id":"[^"]+"' > kek-after.txt
+          cat kek-before.txt kek-after.txt
+          test -s kek-after.txt
+          if cmp -s kek-before.txt kek-after.txt; then
+            echo "KEK が変わっていません"
+            exit 1
+          fi
+          if docker compose logs aka-ossbss | grep -q LOGIN_DECRYPT_ERR; then exit 1; fi
+          docker compose exec -T aka-ossbss /aka-ossbss healthcheck
       - name: compose のログ（失敗時）
         if: failure()
         run: docker compose logs --no-color || true
