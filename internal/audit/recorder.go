@@ -78,3 +78,10 @@ func (r *Recorder) Record(ctx context.Context, e db.AuditEntry) {
 			"trace_id", e.TraceID, "error", err)
 	}
 }
+
+// 加入者の状態・戻し・認可ポリシーの操作（画面の 1 件ずつの操作とテナント単位のジョブで同じ名前）。
+const (
+	ActionSubscriberState     = "subscriber.state"
+	ActionSubscriberReinstate = "subscriber.reinstate"
+	ActionPolicyUpdate        = "subscriber.radius.rules"
+)

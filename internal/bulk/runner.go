@@ -31,6 +31,10 @@ type Settings struct {
 	// SourceID と Rules は radius 登録。
 	SourceID string             `json:"sourceId,omitempty"`
 	Rules    []provisioner.Rule `json:"rules,omitempty"`
+	// Reason はテナント単位の状態の変更・解約・元に戻すジョブの理由（解約と、解約を戻すときは必須）。
+	Reason string `json:"reason,omitempty"`
+	// UndoKind は元に戻すジョブの、元のジョブの種類。
+	UndoKind Kind `json:"undoKind,omitempty"`
 }
 
 // AAD はジョブのファイルの暗号化の AAD（X3）。
@@ -38,7 +42,7 @@ func AAD(id int64) string { return "aka-ossbss/bulk-job/" + strconv.FormatInt(id
 
 // 中断の理由。
 const (
-	reasonRequested = "システム管理者が中断しました。"
+	reasonRequested = "中断の操作がありました。"
 	reasonAuto      = "下流に接続できない誤りが続いたので、自動で中断しました。"
 	reasonShutdown  = "aka-ossbss が止まるので中断しました。"
 	// ReasonRestart は、実行中に aka-ossbss が止まったジョブの中断の理由。
@@ -70,6 +74,8 @@ type Store interface {
 	ExpireValidatedJobs(ctx context.Context, before time.Time, reason string) ([]db.Job, error)
 	JobDeletedIMSIs(ctx context.Context, id int64) ([]string, error)
 	TryJobLock(ctx context.Context, target db.Side) (release func(), ok bool, err error)
+	RecordJobChange(ctx context.Context, id int64, imsi string, before, after []byte) error
+	JobChange(ctx context.Context, id int64, imsi string) (before, after []byte, ok bool, err error)
 }
 
 // Provisioner は Runner が使う aka-provisioner の口。*provisioner.Client が満たす。
@@ -78,6 +84,10 @@ type Provisioner interface {
 	CreateVecgenSubscriber(ctx context.Context, s provisioner.VecgenSubscriberCreate, idempotencyKey string) (provisioner.VecgenSubscriber, error)
 	CreateRadiusSubscriber(ctx context.Context, s provisioner.RadiusSubscriberCreate, idempotencyKey string) (provisioner.RadiusSubscriber, error)
 	DeleteSubscriber(ctx context.Context, d provisioner.Downstream, imsi, idempotencyKey string) error
+	SetState(ctx context.Context, d provisioner.Downstream, imsi string, ch provisioner.StateChange, idempotencyKey string) (string, error)
+	Reinstate(ctx context.Context, d provisioner.Downstream, imsi, reason, idempotencyKey string) (string, error)
+	RadiusSubscriber(ctx context.Context, imsi string) (provisioner.RadiusSubscriber, error)
+	UpdateRadiusSubscriber(ctx context.Context, imsi string, u provisioner.RadiusSubscriberUpdate, idempotencyKey string) (provisioner.RadiusSubscriber, error)
 }
 
 // Options は Runner の設定。
@@ -119,8 +129,11 @@ func New(opts Options) *Runner {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Runner{opts: opts, ops: &ledger.Ops{DB: opts.DB, PV: opts.PV, Log: opts.Log},
-		wake: map[db.Side]chan struct{}{db.SideVecgen: make(chan struct{}, 1), db.SideRadius: make(chan struct{}, 1)}}
+	wake := make(map[db.Side]chan struct{}, len(db.JobTargets))
+	for _, t := range db.JobTargets {
+		wake[t] = make(chan struct{}, 1)
+	}
+	return &Runner{opts: opts, ops: &ledger.Ops{DB: opts.DB, PV: opts.PV, Log: opts.Log}, wake: wake}
 }
 
 // Wake は、ジョブを確定したことを待ち行列に知らせる。
@@ -159,7 +172,7 @@ func (r *Runner) Sweep(ctx context.Context) (int, error) {
 // Run は待ち行列を動かす。ctx が終わると、処理中の行を終えてジョブを中断にしてから戻る。
 func (r *Runner) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, target := range db.Sides {
+	for _, target := range db.JobTargets {
 		wg.Go(func() { r.loop(ctx, target) })
 	}
 	wg.Wait()
@@ -245,6 +258,13 @@ func (r *Runner) openRows(job db.Job) ([]Row, bool) {
 		r.opts.Log.Warn("cannot decrypt the job file", "event_id", "JOB_DECRYPT_ERR", "job_id", job.ID, "kek_id", job.KEKID, "current_kek_id", r.opts.KEK.ID())
 		return nil, false
 	}
+	if Kind(job.Kind).Tenant() {
+		rows, ok := DecodeTargets(plain)
+		if !ok {
+			r.opts.Log.Error("cannot parse the job targets", "event_id", "JOB_FILE_ERR", "job_id", job.ID)
+		}
+		return rows, ok
+	}
 	rows, errs := ParseCSV(Kind(job.Kind), plain)
 	clear(plain)
 	if len(errs) > 0 {
@@ -278,14 +298,14 @@ func (r *Runner) runJob(ctx context.Context, job db.Job) {
 		return
 	}
 	kind := Kind(job.Kind)
-	if kind.Create() {
+	if kind.Create() || kind.Tenant() {
 		tenants, err := r.opts.DB.Tenants(ctx)
 		if err != nil {
 			log.Warn("job: read tenants", "event_id", "JOB_DB_ERR", "error", err)
 			abort(reasonShutdown)
 			return
 		}
-		if !slices.ContainsFunc(tenants, func(t db.Tenant) bool { return t.ID == settings.TenantID }) {
+		if !slices.ContainsFunc(tenants, func(t db.Tenant) bool { return t.ID == cmp.Or(settings.TenantID, job.TenantID) }) {
 			abort(reasonTenant)
 			return
 		}
@@ -299,7 +319,7 @@ func (r *Runner) runJob(ctx context.Context, job db.Job) {
 			return
 		}
 	}
-	r.recordJob(ctx, job, job.CreatedBy, audit.ActionJobStart, map[string]any{"kind": job.Kind, "file": job.FileName, "total": job.Total})
+	r.recordJob(ctx, job, job.CreatedBy, audit.ActionJobStart, jobDetail(job, map[string]any{"kind": job.Kind, "total": job.Total}))
 	log.Info("job started", "total", job.Total)
 
 	run := &jobRun{r: r, job: job, kind: kind, settings: settings, deleted: deleted, base: jobContext(job), state: &progress{}}
@@ -432,19 +452,44 @@ func (r *Runner) finish(ctx context.Context, job db.Job, delta db.JobCounts, row
 
 // resultDetail はジョブの結果の監査ログの内容。
 func resultDetail(j db.Job) map[string]any {
-	d := map[string]any{"kind": j.Kind, "file": j.FileName, "total": j.Total, "ok": j.OK, "exists": j.Exists, "absent": j.Absent,
-		"failed": j.Failed, "unprocessed": j.Unprocessed, "excluded": j.Excluded}
+	d := map[string]any{"kind": j.Kind, "total": j.Total, "ok": j.OK, "failed": j.Failed, "unprocessed": j.Unprocessed}
+	if j.TenantJob() {
+		d["unchanged"], d["skipped"] = j.Unchanged, j.Skipped
+	} else {
+		d["exists"], d["absent"], d["excluded"] = j.Exists, j.Absent, j.Excluded
+	}
 	if j.Reason != "" {
 		d["reason"] = j.Reason
+	}
+	return jobDetail(j, d)
+}
+
+// jobDetail は、CSV のジョブにはファイルの名前を、元に戻すジョブには元のジョブを足す。
+func jobDetail(j db.Job, d map[string]any) map[string]any {
+	if j.TenantJob() {
+		if j.UndoOf != 0 {
+			d["undoOf"] = j.UndoOf
+		}
+	} else {
+		d["file"] = j.FileName
 	}
 	return d
 }
 
-// recordJob はジョブの監査ログを書く。対象のテナントは登録のジョブだけ（削除はテナントをまたぐので、テナントなし）。
+// role は、ジョブを出した利用者の役割（記録がなければシステム管理者）。
+func role(j db.Job) authz.Role {
+	if r := authz.Role(j.CreatedRole); r.Valid() {
+		return r
+	}
+	return authz.SystemAdmin
+}
+
+// recordJob はジョブの監査ログを書く。対象のテナントは登録のジョブとテナント単位のジョブだけ（削除はテナントをまたぐので、テナントなし）。
+// 役割はジョブを出した利用者の役割（TB2）。
 func (r *Runner) recordJob(ctx context.Context, j db.Job, by, action string, detail map[string]any) {
 	var s Settings
 	_ = json.Unmarshal(j.Settings, &s)
-	r.opts.Audit.Record(ctx, db.AuditEntry{ActorEmail: by, ActorRole: authz.SystemAdmin, TenantID: s.TenantID, Action: action,
+	r.opts.Audit.Record(ctx, db.AuditEntry{ActorEmail: by, ActorRole: role(j), TenantID: cmp.Or(j.TenantID, s.TenantID), Action: action,
 		Target: "job-" + j.JobID(), Detail: detail, TraceID: traceID(j), JobID: j.JobID()})
 }
 
@@ -471,8 +516,12 @@ func (p *progress) add(res rowResult) {
 		p.delta.Failed++
 	case db.RowExcluded:
 		p.delta.Excluded++
+	case rowUnchanged:
+		p.delta.Unchanged++
+	case db.RowSkipped:
+		p.delta.Skipped++
 	}
-	if res.class != rowOK {
+	if res.class != rowOK && res.class != rowUnchanged {
 		p.rows = append(p.rows, res.row)
 	}
 	switch {
@@ -524,6 +573,8 @@ func (p *progress) putBack(d db.JobCounts, rows []db.JobRow) {
 	p.delta.Absent += d.Absent
 	p.delta.Failed += d.Failed
 	p.delta.Excluded += d.Excluded
+	p.delta.Unchanged += d.Unchanged
+	p.delta.Skipped += d.Skipped
 	p.rows = append(p.rows, rows...)
 }
 
@@ -554,8 +605,11 @@ func (j *jobRun) flush(ctx context.Context) {
 	}
 }
 
-// rowOK は成功の行の結果（行は記録しない）。
-const rowOK = "ok"
+// rowOK は成功の行の結果、rowUnchanged は変更なしの行の結果（どちらも行は記録しない）。
+const (
+	rowOK        = "ok"
+	rowUnchanged = "unchanged"
+)
 
 // rowResult は 1 行の処理の結果。
 type rowResult struct {
@@ -582,6 +636,9 @@ func (j *jobRun) describe(err error) string {
 // 印と読み直し）。
 func (j *jobRun) process(row Row) rowResult {
 	meta := db.Meta{Operator: j.job.CreatedBy, TraceID: traceID(j.job), JobID: j.job.JobID()}
+	if j.kind.Tenant() {
+		return j.processTenant(row, meta)
+	}
 	if j.kind.Create() {
 		return j.processCreate(row, meta)
 	}
@@ -598,7 +655,7 @@ func result(row Row, class, reason string) rowResult {
 
 // recordRow は行の操作を監査ログに書く（行の操作は 3-1 の画面と同じ名前に job_id）。
 func (j *jobRun) recordRow(action, imsi string, tenant int64, detail map[string]any) {
-	j.r.opts.Audit.Record(j.base, db.AuditEntry{ActorEmail: j.job.CreatedBy, ActorRole: authz.SystemAdmin, TenantID: tenant, Action: action,
+	j.r.opts.Audit.Record(j.base, db.AuditEntry{ActorEmail: j.job.CreatedBy, ActorRole: role(j.job), TenantID: tenant, Action: action,
 		Target: imsi, Detail: detail, TraceID: traceID(j.job), JobID: j.job.JobID()})
 }
 

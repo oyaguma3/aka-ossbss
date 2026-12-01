@@ -36,6 +36,7 @@ type memStore struct {
 	audit   []db.AuditEntry
 	tenants []db.Tenant
 	locks   map[db.Side]bool
+	changes map[int64]map[string][2][]byte
 	nextID  int64
 	// subsErr を設定すると WithSubscriber が誤りを返す。
 	subsErr error
@@ -44,7 +45,8 @@ type memStore struct {
 
 func newMemStore() *memStore {
 	return &memStore{subs: map[string]db.Entry{}, jobs: map[int64]*db.Job{}, sealed: map[int64][]byte{}, deleted: map[int64][]string{},
-		rows: map[int64][]db.JobRow{}, tenants: []db.Tenant{{ID: 10, Name: "A"}, {ID: 20, Name: "B"}}, locks: map[db.Side]bool{}, now: time1}
+		rows: map[int64][]db.JobRow{}, tenants: []db.Tenant{{ID: 10, Name: "A"}, {ID: 20, Name: "B"}}, locks: map[db.Side]bool{},
+		changes: map[int64]map[string][2][]byte{}, now: time1}
 }
 
 type memLedger struct {
@@ -152,6 +154,8 @@ func (s *memStore) FlushJobProgress(_ context.Context, id int64, d db.JobCounts,
 	j.Failed += d.Failed
 	j.Unprocessed += d.Unprocessed
 	j.Excluded += d.Excluded
+	j.Unchanged += d.Unchanged
+	j.Skipped += d.Skipped
 	s.rows[id] = append(s.rows[id], rows...)
 	return j.InterruptBy, nil
 }
@@ -222,6 +226,23 @@ func (s *memStore) jobRows(id int64) []db.JobRow {
 	return out
 }
 
+func (s *memStore) RecordJobChange(_ context.Context, id int64, imsi string, before, after []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changes[id] == nil {
+		s.changes[id] = map[string][2][]byte{}
+	}
+	s.changes[id][imsi] = [2][]byte{before, after}
+	return nil
+}
+
+func (s *memStore) JobChange(_ context.Context, id int64, imsi string) ([]byte, []byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.changes[id][imsi]
+	return c[0], c[1], ok, nil
+}
+
 func (s *memStore) entry(imsi string) (db.Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -247,9 +268,45 @@ type memPV struct {
 	batchErr error
 	last     provisioner.VecgenSubscriberCreate
 	rules    []provisioner.Rule
+	// rulesOf は radius 側の加入者ごとのルール（テナント単位の認可ポリシーの試験）。
+	rulesOf map[string][]provisioner.Rule
 }
 
-func newMemPV() *memPV { return &memPV{vecgen: map[string]string{}, radius: map[string]string{}} }
+func newMemPV() *memPV {
+	return &memPV{vecgen: map[string]string{}, radius: map[string]string{}, rulesOf: map[string][]provisioner.Rule{}}
+}
+
+func (p *memPV) side(d provisioner.Downstream) map[string]string {
+	if d == provisioner.Radius {
+		return p.radius
+	}
+	return p.vecgen
+}
+
+func (p *memPV) SetState(ctx context.Context, d provisioner.Downstream, imsi string, ch provisioner.StateChange, key string) (string, error) {
+	err := p.write(ctx, string(d)+".state."+ch.State, imsi, key, func() { p.side(d)[imsi] = ch.State })
+	return ch.State, err
+}
+
+func (p *memPV) Reinstate(ctx context.Context, d provisioner.Downstream, imsi, reason, key string) (string, error) {
+	err := p.write(ctx, string(d)+".reinstate", imsi, key, func() { p.side(d)[imsi] = db.StateInactive })
+	return db.StateInactive, err
+}
+
+func (p *memPV) RadiusSubscriber(_ context.Context, imsi string) (provisioner.RadiusSubscriber, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st, ok := p.radius[imsi]
+	if !ok {
+		return provisioner.RadiusSubscriber{}, pvErr(404, provisioner.CauseUserNotFound)
+	}
+	return provisioner.RadiusSubscriber{IMSI: imsi, State: st, Rules: slices.Clone(p.rulesOf[imsi])}, nil
+}
+
+func (p *memPV) UpdateRadiusSubscriber(ctx context.Context, imsi string, u provisioner.RadiusSubscriberUpdate, key string) (provisioner.RadiusSubscriber, error) {
+	err := p.write(ctx, "radius.rules", imsi, key, func() { p.rulesOf[imsi] = slices.Clone(u.Rules) })
+	return provisioner.RadiusSubscriber{IMSI: imsi}, err
+}
 
 func (p *memPV) write(ctx context.Context, op, imsi, key string, apply func()) error {
 	p.mu.Lock()
