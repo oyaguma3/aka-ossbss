@@ -212,6 +212,12 @@ func startChrome(t *testing.T) context.Context {
 // newTenantUser は、システム管理者（運用の入口）の画面で、テナントとそのテナントユーザーを作り、招待のリンクを受け取る。
 func newTenantUser(t *testing.T, admin *browser, ops, cust string) (tenant, email, link string) {
 	t.Helper()
+	return newTenantAccount(t, admin, ops, cust, "tenant_user")
+}
+
+// newTenantAccount は newTenantUser の役割（tenant_user / tenant_admin）を選べる形。
+func newTenantAccount(t *testing.T, admin *browser, ops, cust, role string) (tenant, email, link string) {
+	t.Helper()
 	suffix := make([]byte, 4)
 	rand.Read(suffix)
 	tag := hex.EncodeToString(suffix)
@@ -222,13 +228,13 @@ func newTenantUser(t *testing.T, admin *browser, ops, cust string) (tenant, emai
 	admin.do("open the accounts", open(ops+"/accounts"), visible(`form[hx-post="/accounts"]`))
 	if got := admin.eval("choose the role and the tenant", fmt.Sprintf(`(() => {
 		const f = document.querySelector('form[hx-post="/accounts"]');
-		f.querySelector('select[name="role"]').value = "tenant_user";
+		f.querySelector('select[name="role"]').value = %q;
 		const s = f.querySelector('select[name="tenant"]');
 		const o = [...s.options].find(o => o.text === %q);
 		if (!o) return "no tenant option";
 		s.value = o.value;
 		return "ok";
-	})()`, tenant)); got != "ok" {
+	})()`, role, tenant)); got != "ok" {
 		t.Fatal(got)
 	}
 	admin.do("create an account", typeIn(`form[hx-post="/accounts"] input[name="email"]`, email), submit(`form[hx-post="/accounts"]`),

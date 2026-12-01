@@ -119,7 +119,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:18447/healthz
           # ハッシュの時間の行（速いランナーでは「0.1 秒から 1 秒の外」の WARN の文になる）
           grep -q '"msg":"password hash' server.log
-      - name: 通し（招待 → 登録 → ログイン → ログアウト → 招待のやり直し → 締め出し、パスキー、自分の画面と管理者の画面）
+      - name: 通し（招待 → 登録 → ログイン → ログアウト → 招待のやり直し → 締め出し、パスキー、自分の画面と管理者の画面、テナント全員の一括変更）
         working-directory: e2e
         env:
           E2E_OPS_URL: http://127.0.0.1:18446
