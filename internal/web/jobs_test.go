@@ -72,7 +72,7 @@ func (f *fakeDB) Job(_ context.Context, id int64) (db.Job, error) {
 	return db.Job{}, db.ErrNotFound
 }
 
-func (f *fakeDB) ListJobs(context.Context, int) ([]db.Job, error) {
+func (f *fakeDB) ListJobs(context.Context, int64, int) ([]db.Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []db.Job

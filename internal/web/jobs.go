@@ -110,7 +110,7 @@ func (h *Handler) jobList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := dbContext(r)
-	jobs, err := h.db.ListJobs(ctx, jobsPerPage)
+	jobs, err := h.db.ListJobs(ctx, 0, jobsPerPage)
 	cancel()
 	if err != nil {
 		h.dbUnavailable(w, r, err)

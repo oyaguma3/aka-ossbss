@@ -90,7 +90,7 @@ type DB interface {
 	DeleteAccount(ctx context.Context, id int64, from db.AccountState) error
 	CreateJob(ctx context.Context, c db.JobCreate, seal func(id int64) ([]byte, error)) (db.Job, error)
 	Job(ctx context.Context, id int64) (db.Job, error)
-	ListJobs(ctx context.Context, limit int) ([]db.Job, error)
+	ListJobs(ctx context.Context, tenant int64, limit int) ([]db.Job, error)
 	ActiveJobs(ctx context.Context) ([]db.Job, error)
 	JobDeletedIMSIs(ctx context.Context, id int64) ([]string, error)
 	ConfirmJob(ctx context.Context, id int64, deletedChoice, deletedReason string) (db.Job, error)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // 一括投入と一括の物理削除のジョブ（設計概要 §10・§14。段階 3-2 の X2・X9）。ここではジョブの読み書きだけを行う
@@ -36,15 +37,35 @@ const (
 	RowFailed      = "failed"
 	RowUnprocessed = "unprocessed"
 	RowExcluded    = "excluded"
+	// RowSkipped はテナント単位のジョブで飛ばした行（解約・その後に変わったなど）。
+	RowSkipped = "skipped"
+)
+
+// TargetTenant はテナント単位のジョブの待ち行列（加入者の側ではなく、待ち行列の名前として Side を使う）。
+const TargetTenant Side = "tenant"
+
+// JobTargets はジョブの待ち行列（それぞれ同時に 1 つ）。
+var JobTargets = []Side{SideVecgen, SideRadius, TargetTenant}
+
+// テナント単位のジョブを出せないときの誤り。
+var (
+	// ErrTenantJobOpen は、同じテナントのテナント単位のジョブが待ちか実行中であること（TB10）。
+	ErrTenantJobOpen = errors.New("a tenant job is already open for the tenant")
+	// ErrUndone は、そのジョブを既に元に戻した（戻しが待ち・実行中・完了）こと（TB15）。
+	ErrUndone = errors.New("the job has already been undone")
 )
 
 // JobCounts はジョブの結果の件数。
 type JobCounts struct {
 	OK, Exists, Absent, Failed, Unprocessed, Excluded int
+	// Unchanged と Skipped はテナント単位のジョブの「変更なし」「飛ばした」。
+	Unchanged, Skipped int
 }
 
 // Done は処理の済んだ行の数（未処理を除く）。
-func (c JobCounts) Done() int { return c.OK + c.Exists + c.Absent + c.Failed + c.Excluded }
+func (c JobCounts) Done() int {
+	return c.OK + c.Exists + c.Absent + c.Failed + c.Excluded + c.Unchanged + c.Skipped
+}
 
 // Job はジョブの 1 行（暗号化したファイルは持たない。Sealed は StartJob などで返すときだけ）。
 type Job struct {
@@ -67,10 +88,14 @@ type Job struct {
 	InterruptBy string
 	Reason      string
 	CreatedBy   string
-	CreatedAt   time.Time
-	QueuedAt    time.Time
-	StartedAt   time.Time
-	FinishedAt  time.Time
+	// CreatedRole は出した利用者の役割（authz.Role の値）。
+	CreatedRole string
+	// TenantID はテナント単位のジョブの対象のテナント（CSV のジョブは 0）。UndoOf は元に戻すジョブの元のジョブ（なければ 0）。
+	TenantID, UndoOf int64
+	CreatedAt        time.Time
+	QueuedAt         time.Time
+	StartedAt        time.Time
+	FinishedAt       time.Time
 }
 
 // JobID は台帳の事実と監査ログの job_id に書く文字列。
@@ -78,6 +103,9 @@ func (j Job) JobID() string { return strconv.FormatInt(j.ID, 10) }
 
 // Active は待ちか実行中か。
 func (j Job) Active() bool { return j.State == JobQueued || j.State == JobRunning }
+
+// TenantJob はテナント単位のジョブか。
+func (j Job) TenantJob() bool { return j.Target == TargetTenant }
 
 // JobCreate はジョブの登録の内容。
 type JobCreate struct {
@@ -90,6 +118,11 @@ type JobCreate struct {
 	PlanAbsent   int
 	DeletedIMSIs []string
 	CreatedBy    string
+	// CreatedRole は出した利用者の役割（空ならシステム管理者）。
+	CreatedRole string
+	// TenantID と UndoOf はテナント単位のジョブだけ。Queue なら検証済みを経ずに待ち行列に入れる（テナント単位のジョブ）。
+	TenantID, UndoOf int64
+	Queue            bool
 }
 
 // JobRow はジョブの成功以外の行。
@@ -104,7 +137,8 @@ type JobRow struct {
 
 const jobColumns = `id, kind, target, state, settings, file_name, file_enc IS NOT NULL, kek_id, total, plan_exists, plan_absent,
 	cardinality(deleted_imsis), deleted_choice, deleted_reason, ok_count, exists_count, absent_count, failed_count, unprocessed_count,
-	excluded_count, interrupt_by, reason, created_by, created_at, queued_at, started_at, finished_at`
+	excluded_count, unchanged_count, skipped_count, interrupt_by, reason, created_by, created_role, coalesce(tenant_id, 0),
+	coalesce(undo_of, 0), created_at, queued_at, started_at, finished_at`
 
 func scanJob(row pgx.Row, extra ...any) (Job, error) {
 	var j Job
@@ -112,7 +146,8 @@ func scanJob(row pgx.Row, extra ...any) (Job, error) {
 	var queued, started, finished *time.Time
 	dest := append([]any{&j.ID, &j.Kind, &target, &j.State, &j.Settings, &j.FileName, &j.HasFile, &j.KEKID, &j.Total, &j.PlanExists, &j.PlanAbsent,
 		&j.Deleted, &j.DeletedChoice, &j.DeletedReason, &j.OK, &j.Exists, &j.Absent, &j.Failed, &j.Unprocessed, &j.Excluded,
-		&j.InterruptBy, &j.Reason, &j.CreatedBy, &j.CreatedAt, &queued, &started, &finished}, extra...)
+		&j.Unchanged, &j.Skipped, &j.InterruptBy, &j.Reason, &j.CreatedBy, &j.CreatedRole, &j.TenantID, &j.UndoOf,
+		&j.CreatedAt, &queued, &started, &finished}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return Job{}, err
 	}
@@ -138,10 +173,17 @@ func (d *DB) CreateJob(ctx context.Context, c JobCreate, seal func(id int64) ([]
 		if deleted == nil {
 			deleted = []string{}
 		}
+		state := JobValidated
+		if c.Queue {
+			state = JobQueued
+		}
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO bulk_jobs (kind, settings, file_name, kek_id, total, plan_exists, plan_absent, deleted_imsis, created_by)
-			VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-			c.Kind, string(c.Settings), c.FileName, c.KEKID, c.Total, c.PlanExists, c.PlanAbsent, deleted, c.CreatedBy).Scan(&id); err != nil {
+			INSERT INTO bulk_jobs (kind, settings, file_name, kek_id, total, plan_exists, plan_absent, deleted_imsis, created_by,
+				created_role, tenant_id, undo_of, state, queued_at)
+			VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, coalesce(nullif($10, ''), 'system_admin'), nullif($11, 0::bigint),
+				nullif($12, 0::bigint), $13, CASE WHEN $13 = 'queued' THEN now() END) RETURNING id`,
+			c.Kind, string(c.Settings), c.FileName, c.KEKID, c.Total, c.PlanExists, c.PlanAbsent, deleted, c.CreatedBy,
+			c.CreatedRole, c.TenantID, c.UndoOf, state).Scan(&id); err != nil {
 			return err
 		}
 		sealed, err := seal(id)
@@ -151,6 +193,12 @@ func (d *DB) CreateJob(ctx context.Context, c JobCreate, seal func(id int64) ([]
 		j, err = scanJob(tx.QueryRow(ctx, "UPDATE bulk_jobs SET file_enc = $2 WHERE id = $1 RETURNING "+jobColumns, id, sealed))
 		return err
 	})
+	if pgErrorCode(err) == pgUniqueViolation {
+		if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.ConstraintName == "bulk_jobs_undo_once" {
+			return Job{}, ErrUndone
+		}
+		return Job{}, ErrTenantJobOpen
+	}
 	if err != nil {
 		return Job{}, fmt.Errorf("create job: %w", err)
 	}
@@ -174,9 +222,10 @@ func collectJobs(rows pgx.Rows) ([]Job, error) {
 }
 
 // ListJobs はジョブを返す（確定を待つもの・待ち・実行中を先に、あとは新しい順に limit 件まで）。
-func (d *DB) ListJobs(ctx context.Context, limit int) ([]Job, error) {
-	rows, err := d.Pool.Query(ctx, "SELECT "+jobColumns+` FROM bulk_jobs
-		ORDER BY (state IN ('validated', 'queued', 'running')) DESC, id DESC LIMIT $1`, limit)
+// tenant が 0 でなければ、そのテナントのテナント単位のジョブだけ。
+func (d *DB) ListJobs(ctx context.Context, tenant int64, limit int) ([]Job, error) {
+	rows, err := d.Pool.Query(ctx, "SELECT "+jobColumns+` FROM bulk_jobs WHERE $2 = 0 OR tenant_id = $2
+		ORDER BY (state IN ('validated', 'queued', 'running')) DESC, id DESC LIMIT $1`, limit, tenant)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
@@ -278,9 +327,11 @@ func (d *DB) FlushJobProgress(ctx context.Context, id int64, delta JobCounts, ro
 	err = pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 			UPDATE bulk_jobs SET ok_count = ok_count + $2, exists_count = exists_count + $3, absent_count = absent_count + $4,
-				failed_count = failed_count + $5, unprocessed_count = unprocessed_count + $6, excluded_count = excluded_count + $7
+				failed_count = failed_count + $5, unprocessed_count = unprocessed_count + $6, excluded_count = excluded_count + $7,
+				unchanged_count = unchanged_count + $8, skipped_count = skipped_count + $9
 			WHERE id = $1 RETURNING interrupt_by`,
-			id, delta.OK, delta.Exists, delta.Absent, delta.Failed, delta.Unprocessed, delta.Excluded).Scan(&interruptBy); err != nil {
+			id, delta.OK, delta.Exists, delta.Absent, delta.Failed, delta.Unprocessed, delta.Excluded, delta.Unchanged,
+			delta.Skipped).Scan(&interruptBy); err != nil {
 			return err
 		}
 		if len(rows) == 0 {
@@ -309,7 +360,8 @@ func (d *DB) FinishJob(ctx context.Context, id int64, state, reason string) (Job
 func (d *DB) InterruptRunningJobs(ctx context.Context, reason string) ([]Job, error) {
 	rows, err := d.Pool.Query(ctx, `
 		UPDATE bulk_jobs SET state = 'interrupted', finished_at = now(), file_enc = NULL, reason = $1,
-			unprocessed_count = greatest(total - ok_count - exists_count - absent_count - failed_count - excluded_count, 0)
+			unprocessed_count = greatest(total - ok_count - exists_count - absent_count - failed_count - excluded_count
+				- unchanged_count - skipped_count, 0)
 		WHERE state = 'running' RETURNING `+jobColumns, reason)
 	if err != nil {
 		return nil, fmt.Errorf("interrupt running jobs: %w", err)
@@ -374,4 +426,130 @@ const jobLockClass = 0x0553_0003
 // ロックは接続に結び付くので、解放するまで接続を 1 つ持つ。
 func (d *DB) TryJobLock(ctx context.Context, target Side) (release func(), ok bool, err error) {
 	return d.tryLock(ctx, jobLockClass, string(target))
+}
+
+// ---- テナント単位のジョブ（TB1〜TB17） ----
+
+// TenantIMSIs は、テナントに属する削除済みでない加入者の IMSI を昇順で返す（投入のときに対象を固める。TB8）。
+func (d *DB) TenantIMSIs(ctx context.Context, tenant int64) ([]string, error) {
+	rows, err := d.Pool.Query(ctx, "SELECT imsi FROM subscribers WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY imsi", tenant)
+	if err != nil {
+		return nil, fmt.Errorf("tenant imsis: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("tenant imsis: %w", err)
+	}
+	return out, nil
+}
+
+// TenantBreakdown はテナントの加入者の内訳（確認の画面に出す。TB12）。
+type TenantBreakdown struct {
+	// Total は削除済みでない加入者の数。
+	Total int
+	// Vecgen と Radius は側ごとの状態の数（キーは active / inactive / terminated、その側にないものは absent）。
+	Vecgen, Radius map[string]int
+	// OneSided は片側だけに登録されている数、CheckNeeded は結果を確かめている途中の数。
+	OneSided, CheckNeeded int
+	// Groups は両側の状態の組ごとの数（変わる人数の見込みを数えるのに使う）。
+	Groups []StateGroup
+}
+
+// StateGroup は両側の状態の組（その側にないものは absent）ごとの数。
+type StateGroup struct {
+	Vecgen, Radius string
+	CheckNeeded    bool
+	Count          int
+}
+
+// TenantBreakdown はテナントの加入者の内訳を数える。
+func (d *DB) TenantBreakdown(ctx context.Context, tenant int64) (TenantBreakdown, error) {
+	b := TenantBreakdown{Vecgen: map[string]int{}, Radius: map[string]int{}}
+	rows, err := d.Pool.Query(ctx, `
+		SELECT CASE WHEN vecgen_present THEN vecgen_state ELSE 'absent' END,
+			CASE WHEN radius_present THEN radius_state ELSE 'absent' END, check_needed, count(*)
+		FROM subscribers WHERE tenant_id = $1 AND deleted_at IS NULL GROUP BY 1, 2, 3`, tenant)
+	if err != nil {
+		return b, fmt.Errorf("tenant breakdown: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v, r string
+		var check bool
+		var n int
+		if err := rows.Scan(&v, &r, &check, &n); err != nil {
+			return b, fmt.Errorf("tenant breakdown: %w", err)
+		}
+		b.Groups = append(b.Groups, StateGroup{Vecgen: v, Radius: r, CheckNeeded: check, Count: n})
+		b.Total += n
+		b.Vecgen[v] += n
+		b.Radius[r] += n
+		if (v == "absent") != (r == "absent") {
+			b.OneSided += n
+		}
+		if check {
+			b.CheckNeeded += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return b, fmt.Errorf("tenant breakdown: %w", err)
+	}
+	return b, nil
+}
+
+// RecordJobChange は、ジョブが実際に変えた加入者の変える前と後の値を書く（同じ IMSI は上書き）。
+func (d *DB) RecordJobChange(ctx context.Context, id int64, imsi string, before, after []byte) error {
+	_, err := d.Pool.Exec(ctx, `INSERT INTO bulk_job_changes (job_id, imsi, before, after) VALUES ($1, $2, $3::jsonb, $4::jsonb)
+		ON CONFLICT (job_id, imsi) DO UPDATE SET before = excluded.before, after = excluded.after`, id, imsi, string(before), string(after))
+	if err != nil {
+		return fmt.Errorf("record job change: %w", err)
+	}
+	return nil
+}
+
+// JobChange は、ジョブが変えた加入者の変える前と後の値を返す（なければ ok が false）。
+func (d *DB) JobChange(ctx context.Context, id int64, imsi string) (before, after []byte, ok bool, err error) {
+	var b, a string
+	err = d.Pool.QueryRow(ctx, "SELECT before::text, after::text FROM bulk_job_changes WHERE job_id = $1 AND imsi = $2", id, imsi).Scan(&b, &a)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, false, nil
+	}
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("job change: %w", err)
+	}
+	return []byte(b), []byte(a), true, nil
+}
+
+// JobChangeIMSIs は、ジョブが変えた加入者の IMSI を昇順で返す（元に戻すジョブの対象）。
+func (d *DB) JobChangeIMSIs(ctx context.Context, id int64) ([]string, error) {
+	rows, err := d.Pool.Query(ctx, "SELECT imsi FROM bulk_job_changes WHERE job_id = $1 ORDER BY imsi", id)
+	if err != nil {
+		return nil, fmt.Errorf("job change imsis: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("job change imsis: %w", err)
+	}
+	return out, nil
+}
+
+// CountJobChanges は、ジョブが変えた加入者の数を返す。
+func (d *DB) CountJobChanges(ctx context.Context, id int64) (int, error) {
+	var n int
+	if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM bulk_job_changes WHERE job_id = $1", id).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count job changes: %w", err)
+	}
+	return n, nil
+}
+
+// JobUndo は、ジョブを元に戻すジョブのうち最も新しいものを返す（なければ false）。
+func (d *DB) JobUndo(ctx context.Context, id int64) (Job, bool, error) {
+	j, err := scanJob(d.Pool.QueryRow(ctx, "SELECT "+jobColumns+" FROM bulk_jobs WHERE undo_of = $1 ORDER BY id DESC LIMIT 1", id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, false, nil
+	}
+	if err != nil {
+		return Job{}, false, fmt.Errorf("job undo: %w", err)
+	}
+	return j, true, nil
 }

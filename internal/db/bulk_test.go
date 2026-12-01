@@ -170,7 +170,7 @@ func TestJobLifecycle(t *testing.T) {
 	}
 
 	// 一覧は開いているものが先。
-	list, err := d.ListJobs(ctx, 3)
+	list, err := d.ListJobs(ctx, 0, 3)
 	if err != nil || len(list) != 3 || list[0].ID != j4.ID {
 		t.Errorf("list = %+v, %v", list, err)
 	}
@@ -214,5 +214,135 @@ func TestSubscribersByIMSI(t *testing.T) {
 	got, err := d.SubscribersByIMSI(ctx, []string{"001010000000001", "001010000000002"})
 	if err != nil || len(got) != 1 || got["001010000000001"].TenantID != a.ID {
 		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+// テナント単位のジョブ（v1.2.0 の TB1〜TB17）: 待ち行列 tenant、同じテナントは 1 つまで、元に戻すのは 1 回だけ、変える前と後の値。
+func TestTenantJobs(t *testing.T) {
+	d := openTestDB(t)
+	ctx := t.Context()
+	if _, err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ta, _ := d.CreateTenant(ctx, "テナントA", Meta{})
+	tb, _ := d.CreateTenant(ctx, "テナントB", Meta{})
+	register(t, d, "001010000000002", ta.ID)
+	register(t, d, "001010000000001", ta.ID)
+	register(t, d, "001010000000003", tb.ID)
+	register(t, d, "001010000000004", ta.ID)
+	if err := d.WithSubscriber(ctx, "001010000000004", Meta{}, func(l Ledger) error {
+		return l.Apply(Change{Kind: ChangeDelete, Side: SideVecgen})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.TenantIMSIs(ctx, ta.ID)
+	if err != nil || !slices.Equal(got, []string{"001010000000001", "001010000000002"}) {
+		t.Errorf("tenant imsis = %v, %v", got, err)
+	}
+	b, err := d.TenantBreakdown(ctx, ta.ID)
+	if err != nil || b.Total != 2 || b.Vecgen[StateActive] != 2 || b.Radius["absent"] != 2 || b.OneSided != 2 || len(b.Groups) != 1 {
+		t.Errorf("breakdown = %+v, %v", b, err)
+	}
+
+	seal := func(int64) ([]byte, error) { return []byte("x"), nil }
+	create := func(c JobCreate) (Job, error) {
+		c.Settings, c.KEKID, c.CreatedBy = []byte(`{}`), "k", "b@example.com"
+		return d.CreateJob(ctx, c, seal)
+	}
+	j, err := create(JobCreate{Kind: "tenant.state", Total: 2, TenantID: ta.ID, CreatedRole: "tenant_admin", Queue: true})
+	if err != nil || j.State != JobQueued || j.Target != TargetTenant || !j.TenantJob() || j.TenantID != ta.ID || j.CreatedRole != "tenant_admin" ||
+		j.QueuedAt.IsZero() {
+		t.Fatalf("created = %+v, %v", j, err)
+	}
+	// 同じテナントのテナント単位のジョブは 1 つまで。別のテナントは出せる。
+	if _, err := create(JobCreate{Kind: "tenant.policy", Total: 1, TenantID: ta.ID, Queue: true}); !errors.Is(err, ErrTenantJobOpen) {
+		t.Errorf("second = %v", err)
+	}
+	other, err := create(JobCreate{Kind: "tenant.state", Total: 1, TenantID: tb.ID, Queue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// テナント単位でない種類にテナントを付けられない（逆も）。
+	if _, err := create(JobCreate{Kind: "vecgen.delete", Total: 1, TenantID: ta.ID}); err == nil {
+		t.Error("a CSV job with a tenant was accepted")
+	}
+	if _, err := create(JobCreate{Kind: "tenant.state", Total: 1}); err == nil {
+		t.Error("a tenant job without a tenant was accepted")
+	}
+	if next, ok, err := d.NextQueuedJob(ctx, TargetTenant); err != nil || !ok || next.ID != j.ID {
+		t.Errorf("next = %+v, %v, %v", next, ok, err)
+	}
+	if l, err := d.ListJobs(ctx, ta.ID, 10); err != nil || len(l) != 1 || l[0].ID != j.ID {
+		t.Errorf("list tenant = %v, %v", l, err)
+	}
+
+	// 進み具合（変更なし・飛ばした）と、変える前と後の値。
+	if _, err := d.StartJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.FlushJobProgress(ctx, j.ID, JobCounts{OK: 1, Unchanged: 1, Skipped: 1},
+		[]JobRow{{Line: 2, IMSI: "001010000000002", Result: RowSkipped, Reason: "解約"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordJobChange(ctx, j.ID, "001010000000001", []byte(`{"vecgen":"active"}`), []byte(`{"vecgen":"inactive"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if bf, af, ok, err := d.JobChange(ctx, j.ID, "001010000000001"); err != nil || !ok || string(bf) != `{"vecgen": "active"}` ||
+		string(af) != `{"vecgen": "inactive"}` {
+		t.Errorf("change = %s %s %v %v", bf, af, ok, err)
+	}
+	if _, _, ok, err := d.JobChange(ctx, j.ID, "001010000000002"); ok || err != nil {
+		t.Errorf("no change = %v, %v", ok, err)
+	}
+	if n, err := d.CountJobChanges(ctx, j.ID); err != nil || n != 1 {
+		t.Errorf("count changes = %d, %v", n, err)
+	}
+	done, err := d.FinishJob(ctx, j.ID, JobCompleted, "")
+	if err != nil || done.OK != 1 || done.Unchanged != 1 || done.Skipped != 1 || done.Done() != 3 {
+		t.Errorf("finished = %+v, %v", done, err)
+	}
+
+	// 元に戻すのは 1 回だけ（中断した戻しは数えない）。
+	if _, ok, err := d.JobUndo(ctx, j.ID); ok || err != nil {
+		t.Errorf("undo before = %v, %v", ok, err)
+	}
+	u, err := create(JobCreate{Kind: "tenant.undo", Total: 1, TenantID: ta.ID, UndoOf: j.ID, Queue: true})
+	if err != nil || u.UndoOf != j.ID {
+		t.Fatalf("undo = %+v, %v", u, err)
+	}
+	if _, err := d.TakeQueuedJob(ctx, u.ID, "b@example.com", "中断"); err != nil {
+		t.Fatal(err)
+	}
+	u2, err := create(JobCreate{Kind: "tenant.undo", Total: 1, TenantID: ta.ID, UndoOf: j.ID, Queue: true})
+	if err != nil {
+		t.Fatalf("undo after interrupted undo = %v", err)
+	}
+	if got, ok, err := d.JobUndo(ctx, j.ID); err != nil || !ok || got.ID != u2.ID {
+		t.Errorf("latest undo = %+v, %v, %v", got, ok, err)
+	}
+	if _, err := d.StartJob(ctx, u2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.FinishJob(ctx, u2.ID, JobCompleted, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(JobCreate{Kind: "tenant.undo", Total: 1, TenantID: ta.ID, UndoOf: j.ID, Queue: true}); !errors.Is(err, ErrUndone) {
+		t.Errorf("undo twice = %v", err)
+	}
+	// 元に戻すジョブ以外は元のジョブを持てない。
+	if _, err := create(JobCreate{Kind: "tenant.state", Total: 1, TenantID: ta.ID, UndoOf: j.ID, Queue: true}); err == nil {
+		t.Error("a non-undo job with undo_of was accepted")
+	}
+	// 起動のときの中断は、変更なし・飛ばしたも処理した数に入れる。
+	_ = other
+	if _, err := d.StartJob(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.FlushJobProgress(ctx, other.ID, JobCounts{Unchanged: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := d.InterruptRunningJobs(ctx, "止まった")
+	if err != nil || len(jobs) != 1 || jobs[0].Unprocessed != 0 {
+		t.Errorf("interrupt running = %+v, %v", jobs, err)
 	}
 }
