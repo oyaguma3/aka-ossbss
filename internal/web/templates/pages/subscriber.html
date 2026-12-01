@@ -179,6 +179,7 @@
         {{- if eq $state "active"}}{{template "state-button" (dict "D" $d "Side" $side "State" "inactive" "Label" "止める" "Class" "btn-warning btn-outline"
           "Confirm" (printf "%sを止めます。次の認証から拒否します（接続中のセッションは切れません）。よろしいですか？" (sideLabel $side)))}}
         {{- else}}{{template "state-button" (dict "D" $d "Side" $side "State" "active" "Label" "使う" "Class" "btn-primary btn-outline")}}{{end}}
+        {{- if $d.Perm.Terminate}}
         <form id="state-{{$side}}-terminated" hx-post="/subscribers/{{$e.IMSI}}/state" hx-target="#subscriber" hx-swap="outerHTML" hx-include="#state-reason">
           <input type="hidden" name="side" value="{{$side}}"><input type="hidden" name="state" value="terminated">
           <input type="hidden" name="idem" value="{{$d.Key}}-state-{{$side}}-terminated">
@@ -186,6 +187,7 @@
         <button type="button" class="btn btn-sm btn-error btn-outline" command="show-modal" commandfor="dialog-terminate-{{$side}}">解約する</button>
         {{template "confirm" (dict "ID" (printf "dialog-terminate-%s" $side) "Title" "解約" "Form" (printf "state-%s-terminated" $side) "Label" "解約する" "Class" "btn-error"
           "Message" (printf "%sを解約（Terminated）にします。解約から戻せるのはシステム管理者だけです。よろしいですか？" (sideLabel $side)))}}
+        {{- end}}
       {{- end}}
       {{- if and $d.Perm.Delete (ne $state "active")}}
         <form id="delete-{{$side}}" hx-post="/subscribers/{{$e.IMSI}}/delete" hx-target="#subscriber" hx-swap="outerHTML">

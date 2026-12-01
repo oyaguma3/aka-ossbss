@@ -61,6 +61,13 @@ var funcs = template.FuncMap{
 	"detailText":  detailText,
 	// list は引数を並べたスライスを作る。
 	"list": func(v ...string) []string { return v },
+	// ternary は cond が真なら a、偽なら b を返す。
+	"ternary": func(cond bool, a, b string) string {
+		if cond {
+			return a
+		}
+		return b
+	},
 	// hasID は ID の並びに id があるか（許可クライアントの選択）。
 	"hasID": slices.Contains[[]int64],
 	// joinIDs と joinStrings は並びを「, 」でつなぐ。
@@ -153,8 +160,11 @@ func navItems(a authz.Actor) []navItem {
 		{"セッション", "/sessions", []string{"sessions"}},
 	}
 	target := a.TenantID // A・B は自分のテナントのものとして判定する
-	if authz.Allowed(a, authz.JobView, target) {
-		items = append(items, navItem{"一括投入", "/jobs", []string{"jobs"}})
+	switch {
+	case authz.Allowed(a, authz.JobView, target):
+		items = append(items, navItem{"一括のジョブ", "/jobs", []string{"jobs"}})
+	case authz.Allowed(a, authz.TenantJobView, target):
+		items = append(items, navItem{"一括変更のジョブ", "/jobs", []string{"jobs"}})
 	}
 	if authz.Allowed(a, authz.ReconcileView, target) {
 		items = append(items, navItem{"突き合わせ", "/reconcile", []string{"reconcile"}})

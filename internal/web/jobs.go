@@ -42,10 +42,14 @@ const (
 )
 
 var jobKindLabels = map[bulk.Kind]string{
-	bulk.VecgenCreate: "vecgen 側への登録",
-	bulk.RadiusCreate: "radius 側への登録",
-	bulk.VecgenDelete: "vecgen 側からの物理削除",
-	bulk.RadiusDelete: "radius 側からの物理削除",
+	bulk.VecgenCreate:    "vecgen 側への登録",
+	bulk.RadiusCreate:    "radius 側への登録",
+	bulk.VecgenDelete:    "vecgen 側からの物理削除",
+	bulk.RadiusDelete:    "radius 側からの物理削除",
+	bulk.TenantState:     "テナント全員の状態の変更",
+	bulk.TenantPolicy:    "テナント全員の認可ポリシーの書き換え",
+	bulk.TenantTerminate: "テナント全員の解約",
+	bulk.TenantUndo:      "テナント単位の一括変更を元に戻す",
 }
 
 // jobKindLabel はジョブの種類の名前を返す。
@@ -79,6 +83,7 @@ var jobRowLabels = map[string]string{
 	db.RowFailed:      "失敗",
 	db.RowUnprocessed: "未処理",
 	db.RowExcluded:    "除いた",
+	db.RowSkipped:     "飛ばした",
 }
 
 // jobRowLabel は行の結果の名前を返す。
@@ -101,23 +106,60 @@ func jobPercent(j db.Job) int {
 
 type jobListData struct {
 	Jobs []db.Job
-	// CanManage は登録のボタンを出すか。Active は定期の読み込みをするか。
-	CanManage, Active bool
+	// CanManage は登録のボタンを出すか。Active は定期の読み込みをするか。Staff は運用担当・システム管理者か（すべてのジョブ）。
+	CanManage, Active, Staff bool
+	Tenants                  tenantInfo
 }
 
 func (h *Handler) jobList(w http.ResponseWriter, r *http.Request) {
-	if !h.requireOp(w, r, authz.JobView) {
-		return
+	// 運用担当・システム管理者はすべてのジョブを、テナントの管理者は自分のテナントのテナント単位のジョブだけを見る。
+	var tenant int64
+	if !can(r, authz.JobView) {
+		if !h.requireOp(w, r, authz.TenantJobView) {
+			return
+		}
+		tenant = userFrom(r.Context()).TenantID
 	}
 	ctx, cancel := dbContext(r)
-	jobs, err := h.db.ListJobs(ctx, 0, jobsPerPage)
+	jobs, err := h.db.ListJobs(ctx, tenant, jobsPerPage)
 	cancel()
 	if err != nil {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	d := jobListData{Jobs: jobs, CanManage: can(r, authz.JobManage), Active: slices.ContainsFunc(jobs, db.Job.Active)}
-	h.renderPart(w, r, http.StatusOK, "jobs", "job-table", "一括投入", d)
+	t, err := h.tenants(r)
+	if err != nil {
+		h.dbUnavailable(w, r, err)
+		return
+	}
+	d := jobListData{Jobs: jobs, CanManage: can(r, authz.JobManage), Active: slices.ContainsFunc(jobs, db.Job.Active),
+		Staff: can(r, authz.JobView), Tenants: t}
+	h.renderPart(w, r, http.StatusOK, "jobs", "job-table", "一括のジョブ", d)
+}
+
+// jobVisible は、利用者がそのジョブを見てよいかを確かめる（運用担当・システム管理者はすべて、テナントの管理者は自分のテナントの
+// テナント単位のジョブだけ）。見てはいけなければ、存在しないときと同じ 404 を返して false。
+func (h *Handler) jobVisible(w http.ResponseWriter, r *http.Request, job db.Job) bool {
+	a := userFrom(r.Context()).Actor()
+	if authz.Allowed(a, authz.JobView, a.TenantID) || job.TenantJob() && authz.Allowed(a, authz.TenantJobView, job.TenantID) {
+		return true
+	}
+	if !can(r, authz.TenantJobView) {
+		h.forbidden(w, r)
+		return false
+	}
+	h.renderErrorLink(w, r, http.StatusNotFound, "ジョブが見つかりません。", "/jobs", "ジョブの一覧へ")
+	return false
+}
+
+// canInterrupt は、利用者がそのジョブを中断できるか。CSV のジョブはシステム管理者、テナント単位のジョブは出した本人と
+// 運用担当・システム管理者（TB11）。
+func canInterrupt(r *http.Request, job db.Job) bool {
+	if !job.TenantJob() {
+		return can(r, authz.JobManage)
+	}
+	u := userFrom(r.Context())
+	return u.Email == job.CreatedBy || can(r, authz.JobView)
 }
 
 // jobSummary はダッシュボードのジョブの欄を返す（定期の読み込み）。
@@ -169,6 +211,10 @@ func (f jobForm) Header() string { return strings.Join(f.Kind.Header(), ",") }
 
 // KindLabel は種類の名前。
 func (f jobForm) KindLabel(k bulk.Kind) string { return jobKindLabels[k] }
+
+// RulesURL はルールの組の編集の口、RulesTenantName はルールのテナントの名前（空なら「選んだテナント」）。
+func (f jobForm) RulesURL() string        { return "/jobs/rules" }
+func (f jobForm) RulesTenantName() string { return "" }
 
 // MoreFileErrors は画面に出していない誤りの数。
 func (f jobForm) MoreFileErrors() int { return f.FileErrorTotal - len(f.FileErrors) }
@@ -479,8 +525,13 @@ type jobData struct {
 	// Rows は成功以外の行（jobRowsOnPage 件まで）。MoreRows は続きがあるか。
 	Rows     []db.JobRow
 	MoreRows bool
-	// CanManage は操作のボタンを出すか。
-	CanManage bool
+	// CanManage は確定・取り消しのボタンを出すか（CSV のジョブ）。CanInterrupt は中断のボタンを出すか。
+	CanManage, CanInterrupt bool
+	// CanUndo は元に戻すボタンを出すか、UndoReasonRequired はその理由が必須か（解約を戻す）。Changes はこのジョブが変えた加入者の数、
+	// Undo はこのジョブを元に戻すジョブ（なければ ID が 0）。UndoOf は元に戻すジョブの元のジョブ。
+	CanUndo, UndoReasonRequired bool
+	Changes                     int
+	Undo, UndoOf                db.Job
 	// Reason は承認の理由の入力。
 	Reason         string
 	Errors         fieldErrors
@@ -510,7 +561,8 @@ func (h *Handler) loadJob(w http.ResponseWriter, r *http.Request) (db.Job, bool)
 
 // newJobData は詳細の画面の値を作る。
 func (h *Handler) newJobData(w http.ResponseWriter, r *http.Request, job db.Job) (jobData, bool) {
-	d := jobData{Job: job, CanManage: can(r, authz.JobManage), Errors: fieldErrors{}, ToProcess: job.Total - job.PlanExists - job.PlanAbsent}
+	d := jobData{Job: job, CanManage: can(r, authz.JobManage) && !job.TenantJob(), CanInterrupt: canInterrupt(r, job), Errors: fieldErrors{},
+		ToProcess: job.Total - job.PlanExists - job.PlanAbsent}
 	if err := json.Unmarshal(job.Settings, &d.Settings); err != nil {
 		h.log.Error("job settings", "job_id", job.ID, "error", err)
 	}
@@ -535,6 +587,12 @@ func (h *Handler) newJobData(w http.ResponseWriter, r *http.Request, job db.Job)
 		h.dbUnavailable(w, r, err)
 		return jobData{}, false
 	}
+	if job.TenantJob() {
+		if err := h.loadUndo(ctx, r, &d); err != nil {
+			h.dbUnavailable(w, r, err)
+			return jobData{}, false
+		}
+	}
 	if len(rows) > jobRowsOnPage {
 		rows, d.MoreRows = rows[:jobRowsOnPage], true
 	}
@@ -542,12 +600,38 @@ func (h *Handler) newJobData(w http.ResponseWriter, r *http.Request, job db.Job)
 	return d, true
 }
 
-func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
-	if !h.requireOp(w, r, authz.JobView) {
-		return
+// loadUndo は、テナント単位のジョブの元に戻す欄の値を読む。
+func (h *Handler) loadUndo(ctx context.Context, r *http.Request, d *jobData) error {
+	job := d.Job
+	if job.UndoOf != 0 {
+		orig, err := h.db.Job(ctx, job.UndoOf)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return err
+		}
+		d.UndoOf = orig
+		return nil
 	}
+	if bulk.Kind(job.Kind) == bulk.TenantUndo {
+		return nil
+	}
+	undo, _, err := h.db.JobUndo(ctx, job.ID)
+	if err != nil {
+		return err
+	}
+	d.Undo = undo
+	if d.Changes, err = h.db.CountJobChanges(ctx, job.ID); err != nil {
+		return err
+	}
+	finished := job.State == db.JobCompleted || job.State == db.JobInterrupted
+	undoable := undo.ID == 0 || undo.State == db.JobInterrupted || undo.State == db.JobCanceled
+	d.CanUndo = finished && undoable && d.Changes > 0 && canUndo(r, job)
+	d.UndoReasonRequired = bulk.Kind(job.Kind) == bulk.TenantTerminate
+	return nil
+}
+
+func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	job, ok := h.loadJob(w, r)
-	if !ok {
+	if !ok || !h.jobVisible(w, r, job) {
 		return
 	}
 	// 定期の読み込みで状態が変わったら、操作のボタンごと描き直す。
@@ -571,11 +655,8 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 
 // jobRowsCSV は成功以外の行を CSV で返す（鍵は含まない）。
 func (h *Handler) jobRowsCSV(w http.ResponseWriter, r *http.Request) {
-	if !h.requireOp(w, r, authz.JobView) {
-		return
-	}
 	job, ok := h.loadJob(w, r)
-	if !ok {
+	if !ok || !h.jobVisible(w, r, job) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -706,11 +787,12 @@ func (h *Handler) jobCancel(w http.ResponseWriter, r *http.Request) {
 
 // jobInterrupt は待ちか実行中のジョブを中断する（再開はしない。同じファイルを投入し直せば残りだけが処理される）。
 func (h *Handler) jobInterrupt(w http.ResponseWriter, r *http.Request) {
-	if !h.requireOp(w, r, authz.JobManage) {
+	job, ok := h.loadJob(w, r)
+	if !ok || !h.jobVisible(w, r, job) {
 		return
 	}
-	job, ok := h.loadJob(w, r)
-	if !ok {
+	if !canInterrupt(r, job) {
+		h.forbidden(w, r)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*dbTimeout)

@@ -234,9 +234,9 @@ const (
 	auditReregister       = "subscriber.reregister"
 	auditVecgenUpdate     = "subscriber.vecgen.update"
 	auditSourceUpdate     = "subscriber.radius.source"
-	auditPolicyUpdate     = "subscriber.radius.rules"
-	auditStateChange      = "subscriber.state"
-	auditReinstate        = "subscriber.reinstate"
+	auditPolicyUpdate     = audit.ActionPolicyUpdate
+	auditStateChange      = audit.ActionSubscriberState
+	auditReinstate        = audit.ActionSubscriberReinstate
 	auditSubscriberDelete = audit.ActionSubscriberDelete
 	auditTenantMove       = "subscriber.tenant"
 	auditCheck            = audit.ActionSubscriberCheck

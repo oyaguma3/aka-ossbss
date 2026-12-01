@@ -5,6 +5,7 @@
   <div class="flex gap-2">
     {{- if .CanVecgenNew}}<a href="/subscribers/new?side=vecgen" class="btn btn-primary">vecgen 側の登録</a>{{end}}
     {{- if .CanRadiusNew}}<a href="/subscribers/new?side=radius" class="btn{{if not .CanVecgenNew}} btn-primary{{end}}">radius 側の登録</a>{{end}}
+    {{- with .BulkURL}}<a href="{{.}}" class="btn">テナント全員の一括変更</a>{{end}}
   </div>
 </div>
 {{template "alerts" (dict "Error" .Error)}}

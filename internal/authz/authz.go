@@ -70,7 +70,7 @@ type Op int
 const (
 	SubscriberView        Op = iota + 1 // 加入者の閲覧（台帳、両側の状態、取得先、認可ポリシー）
 	SubscriberDetailView                // AMF・SQN・許可クライアントの閲覧
-	SubscriberStateChange               // 状態の変更（Active ⇔ Inactive、Terminated へ）
+	SubscriberStateChange               // 状態の変更（Active ⇔ Inactive。Terminated へは SubscriberTerminate も要る）
 	SubscriberReinstate                 // Terminated から Inactive に戻す（理由が必須）
 	VecgenRegister                      // vecgen 側の個別の登録（鍵を入力）
 	RadiusRegister                      // radius 側の個別の登録（取得先と認可ポリシー）
@@ -101,6 +101,10 @@ const (
 	EdgeView                            // エッジの台帳の閲覧
 	EdgeOperate                         // エッジの運用の操作（再起動、ログ）
 	EdgeManage                          // エッジの台帳と容量の変更
+	SubscriberTerminate                 // 1 件ずつの解約（Terminated へ。TB17。テナントユーザーはできない）
+	TenantBulkChange                    // テナント全員の状態（使用中・停止中）と認可ポリシーの一括変更、その元に戻す（TB2）
+	TenantBulkTerminate                 // テナント全員の解約と、その元に戻す（TB14・TB15）
+	TenantJobView                       // テナント単位のジョブの閲覧（テナントの管理者は自分のテナントのもの）
 )
 
 // rule は 1 つの操作の権限。
@@ -148,12 +152,16 @@ var rules = map[Op]rule{
 	EdgeView:              {"エッジの台帳の閲覧", []Role{Operator, SystemAdmin}, false},
 	EdgeOperate:           {"エッジの運用の操作（再起動、ログ）", []Role{Operator, SystemAdmin}, false},
 	EdgeManage:            {"エッジの台帳と容量の変更", []Role{SystemAdmin}, false},
+	SubscriberTerminate:   {"加入者の解約（1 件ずつ）", []Role{TenantAdmin, Operator, SystemAdmin}, true},
+	TenantBulkChange:      {"テナント全員の状態と認可ポリシーの一括変更", []Role{TenantAdmin, Operator, SystemAdmin}, true},
+	TenantBulkTerminate:   {"テナント全員の解約", []Role{SystemAdmin}, true},
+	TenantJobView:         {"テナント単位の一括変更のジョブの閲覧", []Role{TenantAdmin, Operator, SystemAdmin}, true},
 }
 
 // Ops は操作の一覧（画面の要約の順）。
 func Ops() []Op {
 	out := make([]Op, 0, len(rules))
-	for op := SubscriberView; op <= EdgeManage; op++ {
+	for op := SubscriberView; op <= TenantJobView; op++ {
 		out = append(out, op)
 	}
 	return out

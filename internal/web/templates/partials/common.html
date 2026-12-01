@@ -278,3 +278,26 @@
 </div>
 {{- end}}
 {{- end}}
+
+{{/* ルールの組。編集の操作はルールの項目だけを送り、この部分だけを差し替える（選んだファイルや入力を残すため）。RulesURL は編集の口。 */}}
+{{define "job-rules" -}}
+<div id="job-rules" class="flex flex-col gap-3">
+  <h3 class="font-semibold mt-2">ルールの組</h3>
+  <p class="text-sm text-base-content/60">ルールのテナントは{{if .RulesTenantName}}「{{.RulesTenantName}}」{{else}}選んだテナント{{end}}です。上から順に評価し、どのルールにも一致しない接続は拒否します。</p>
+  {{template "field-error" .Errors.rules}}
+  {{- range .Rules}}
+  <div class="border border-base-300 rounded-box p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <strong>ルール {{.No}}</strong>
+      <div class="join">
+        <button type="button" class="btn btn-sm join-item" name="op" value="up:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout"{{if .First}} disabled{{end}} aria-label="ルール {{.No}} を上へ">上へ</button>
+        <button type="button" class="btn btn-sm join-item" name="op" value="down:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout"{{if .Last}} disabled{{end}} aria-label="ルール {{.No}} を下へ">下へ</button>
+        <button type="button" class="btn btn-sm btn-error btn-outline join-item" name="op" value="remove:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout" aria-label="ルール {{.No}} を削除">削除</button>
+      </div>
+    </div>
+    {{template "rule-fields" .}}
+  </div>
+  {{- end}}
+  <div><button type="button" class="btn btn-sm" name="op" value="add" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout">ルールを追加</button></div>
+</div>
+{{- end}}

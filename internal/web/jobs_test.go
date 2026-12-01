@@ -52,13 +52,30 @@ func (f *fakeDB) CreateJob(_ context.Context, c db.JobCreate, seal func(int64) (
 	if f.jobs == nil {
 		f.jobs, f.jobDeleted, f.jobSealed = map[int64]*db.Job{}, map[int64][]string{}, map[int64][]byte{}
 	}
+	for _, o := range f.jobs {
+		open := o.State == db.JobValidated || o.Active()
+		switch {
+		case c.UndoOf != 0 && o.UndoOf == c.UndoOf && (open || o.State == db.JobCompleted):
+			return db.Job{}, db.ErrUndone
+		case c.TenantID != 0 && o.TenantID == c.TenantID && open:
+			return db.Job{}, db.ErrTenantJobOpen
+		}
+	}
 	id := int64(len(f.jobs) + 1)
 	sealed, err := seal(id)
 	if err != nil {
 		return db.Job{}, err
 	}
-	j := &db.Job{ID: id, Kind: c.Kind, Target: bulk.Kind(c.Kind).Side(), State: db.JobValidated, Settings: c.Settings, FileName: c.FileName, HasFile: true,
-		KEKID: c.KEKID, Total: c.Total, PlanExists: c.PlanExists, PlanAbsent: c.PlanAbsent, Deleted: len(c.DeletedIMSIs), CreatedBy: c.CreatedBy, CreatedAt: time.Now()}
+	target, state := bulk.Kind(c.Kind).Side(), db.JobValidated
+	if c.TenantID != 0 {
+		target = db.TargetTenant
+	}
+	if c.Queue {
+		state = db.JobQueued
+	}
+	j := &db.Job{ID: id, Kind: c.Kind, Target: target, State: state, Settings: c.Settings, FileName: c.FileName, HasFile: true,
+		KEKID: c.KEKID, Total: c.Total, PlanExists: c.PlanExists, PlanAbsent: c.PlanAbsent, Deleted: len(c.DeletedIMSIs), CreatedBy: c.CreatedBy,
+		CreatedRole: c.CreatedRole, TenantID: c.TenantID, UndoOf: c.UndoOf, CreatedAt: time.Now()}
 	f.jobs[id], f.jobDeleted[id], f.jobSealed[id] = j, c.DeletedIMSIs, sealed
 	return *j, nil
 }
@@ -72,14 +89,80 @@ func (f *fakeDB) Job(_ context.Context, id int64) (db.Job, error) {
 	return db.Job{}, db.ErrNotFound
 }
 
-func (f *fakeDB) ListJobs(context.Context, int64, int) ([]db.Job, error) {
+func (f *fakeDB) ListJobs(_ context.Context, tenant int64, limit int) ([]db.Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []db.Job
-	for _, id := range slices.Sorted(maps.Keys(f.jobs)) {
-		out = append(out, *f.jobs[id])
+	for _, id := range slices.Backward(slices.Sorted(maps.Keys(f.jobs))) {
+		if j := f.jobs[id]; (tenant == 0 || j.TenantID == tenant) && len(out) < limit {
+			out = append(out, *j)
+		}
 	}
 	return out, f.err
+}
+
+func (f *fakeDB) TenantIMSIs(_ context.Context, tenant int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, imsi := range slices.Sorted(maps.Keys(f.subs)) {
+		if e := f.subs[imsi]; e.TenantID == tenant && !e.Deleted() {
+			out = append(out, imsi)
+		}
+	}
+	return out, f.err
+}
+
+func (f *fakeDB) TenantBreakdown(_ context.Context, tenant int64) (db.TenantBreakdown, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := db.TenantBreakdown{Vecgen: map[string]int{}, Radius: map[string]int{}}
+	side := func(present bool, state string) string {
+		if !present {
+			return "absent"
+		}
+		return state
+	}
+	for _, e := range f.subs {
+		if e.TenantID != tenant || e.Deleted() {
+			continue
+		}
+		v, r := side(e.VecgenPresent, e.VecgenState), side(e.RadiusPresent, e.RadiusState)
+		b.Total++
+		b.Vecgen[v]++
+		b.Radius[r]++
+		b.Groups = append(b.Groups, db.StateGroup{Vecgen: v, Radius: r, CheckNeeded: e.CheckNeeded, Count: 1})
+		if (v == "absent") != (r == "absent") {
+			b.OneSided++
+		}
+		if e.CheckNeeded {
+			b.CheckNeeded++
+		}
+	}
+	return b, f.err
+}
+
+func (f *fakeDB) JobChangeIMSIs(_ context.Context, id int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.jobChanges[id]), f.err
+}
+
+func (f *fakeDB) CountJobChanges(_ context.Context, id int64) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.jobChanges[id]), f.err
+}
+
+func (f *fakeDB) JobUndo(_ context.Context, id int64) (db.Job, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, k := range slices.Backward(slices.Sorted(maps.Keys(f.jobs))) {
+		if j := f.jobs[k]; j.UndoOf == id {
+			return *j, true, f.err
+		}
+	}
+	return db.Job{}, false, f.err
 }
 
 func (f *fakeDB) ActiveJobs(context.Context) ([]db.Job, error) {
@@ -258,8 +341,17 @@ func TestJobRoutesByRole(t *testing.T) {
 		}
 	}
 	for _, email := range []string{"a@example.com", "b@example.com"} {
-		check(email, views, http.StatusForbidden)
-		check(email, manages, http.StatusForbidden)
+		if email == "a@example.com" {
+			check(email, views, http.StatusForbidden)
+			check(email, manages, http.StatusForbidden)
+		} else {
+			// テナントの管理者は自分のテナントのテナント単位のジョブだけを見る（CSV のジョブは存在しないときと同じ 404）。
+			check(email, []route{{"GET", "/jobs"}}, http.StatusOK)
+			check(email, []route{{"GET", "/jobs/1"}, {"GET", "/jobs/1/rows.csv"}, {"POST", "/jobs/1/interrupt"}}, http.StatusNotFound)
+			check(email, []route{{"GET", "/jobs/summary"}, {"GET", "/jobs/new"}, {"POST", "/jobs/1/confirm"}, {"POST", "/jobs/1/cancel"},
+				{"POST", "/jobs/rules"}}, http.StatusForbidden)
+			mustNotContain(t, get(e.handler(t, email), "/jobs").Body.String(), `href="/jobs/1"`)
+		}
 		if w := upload(t, e.handler(t, email), vecgenFields(), "a.csv", vecgenCSV(imsiNew)); w.Code != http.StatusForbidden {
 			t.Errorf("%s upload = %d", email, w.Code)
 		}

@@ -1,5 +1,5 @@
 {{define "content" -}}
-<div class="breadcrumbs text-sm mb-2"><ul><li><a href="/jobs">一括投入</a></li><li>ジョブ {{.Data.Job.ID}}</li></ul></div>
+<div class="breadcrumbs text-sm mb-2"><ul><li><a href="/jobs">一括のジョブ</a></li><li>ジョブ {{.Data.Job.ID}}</li></ul></div>
 {{- with .Data}}
 <h1 class="text-2xl font-bold mb-4">ジョブ {{.Job.ID}} {{template "job-state" .Job.State}}</h1>
 {{template "alerts" (dict "Message" .Message "Error" .Error)}}
@@ -7,6 +7,17 @@
   <div class="card-body">
     <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
       <dt class="text-base-content/60">種類</dt><dd>{{jobKind .Job.Kind}}</dd>
+      {{- if .Job.TenantJob}}
+      <dt class="text-base-content/60">テナント</dt><dd>{{$.Data.Tenants.Name .Job.TenantID}}（#{{.Job.TenantID}}）</dd>
+      <dt class="text-base-content/60">対象</dt><dd>{{.Job.Total}} 人（投入の時点で固めた加入者）</dd>
+      <dt class="text-base-content/60">出した人</dt><dd>{{.Job.CreatedBy}}（{{datetime .Job.CreatedAt}}）</dd>
+      {{- with .UndoOf.ID}}
+      <dt class="text-base-content/60">元のジョブ</dt><dd><a class="link" href="/jobs/{{.}}">ジョブ {{.}}</a>（{{jobKind $.Data.UndoOf.Kind}}）</dd>
+      {{- end}}
+      {{- with .Settings.State}}
+      <dt class="text-base-content/60">行き先の状態</dt><dd>{{stateLabel .}}</dd>
+      {{- end}}
+      {{- else}}
       <dt class="text-base-content/60">ファイル</dt><dd>{{.Job.FileName}}（{{.Job.Total}} 行）</dd>
       <dt class="text-base-content/60">登録した人</dt><dd>{{.Job.CreatedBy}}（{{datetime .Job.CreatedAt}}）</dd>
       {{- with .Settings.TenantID}}
@@ -14,6 +25,7 @@
       {{- end}}
       {{- with .Settings.State}}
       <dt class="text-base-content/60">登録のときの状態</dt><dd>{{stateLabel .}}</dd>
+      {{- end}}
       {{- end}}
       {{- with .Settings.SQNType}}
       <dt class="text-base-content/60">SQN の方式</dt><dd>{{.}}</dd>
@@ -27,6 +39,9 @@
       {{- if .Settings.Rules}}
       <dt class="text-base-content/60">ルール</dt>
       <dd>{{range .Settings.Rules}}<div class="font-mono text-sm">NAS {{.NASID}} / SSID {{joinStrings .SSIDs}}{{with .VLANID}} / VLAN {{.}}{{end}}{{with .SessionTimeout}} / {{.}} 秒{{end}}</div>{{end}}</dd>
+      {{- end}}
+      {{- with .Settings.Reason}}
+      <dt class="text-base-content/60">操作の理由</dt><dd>{{.}}</dd>
       {{- end}}
       {{- with .Job.DeletedChoice}}
       <dt class="text-base-content/60">削除済みの IMSI</dt><dd>{{$.Data.Job.Deleted}} 件を{{if eq . "include"}}承認して含めました（理由: {{$.Data.Job.DeletedReason}}）{{else}}除きました{{end}}</dd>
@@ -93,18 +108,45 @@
   </div>
 </div>
 {{- else}}
-{{- if and .Job.Active .CanManage (not .Job.InterruptBy)}}
+{{- if and .Job.Active .CanInterrupt (not .Job.InterruptBy)}}
 <div class="mb-4">
   <button type="button" class="btn btn-warning btn-sm" command="show-modal" commandfor="job-interrupt-dialog">中断する</button>
   <form id="job-interrupt" method="post" action="/jobs/{{.Job.ID}}/interrupt"></form>
-  {{template "confirm" (dict "ID" "job-interrupt-dialog" "Title" "ジョブを中断します" "Message" "処理中の行を終えてから止めます。処理した行は元に戻さず、再開もしません。同じファイルを投入し直せば、残りだけが処理されます。" "Form" "job-interrupt" "Label" "中断する" "Class" "btn-warning")}}
+  {{template "confirm" (dict "ID" "job-interrupt-dialog" "Title" "ジョブを中断します" "Message" (ternary .Job.TenantJob "処理中の加入者を終えてから止めます。変えた加入者は自動では戻さず、再開もしません。同じ操作をもう一度出せば、残りだけが変わります（済んだ加入者は「変更なし」になります）。" "処理中の行を終えてから止めます。処理した行は元に戻さず、再開もしません。同じファイルを投入し直せば、残りだけが処理されます。") "Form" "job-interrupt" "Label" "中断する" "Class" "btn-warning")}}
 </div>
 {{- end}}
 {{- if .Job.InterruptBy}}
 <div role="status" class="alert alert-info mb-4"><span>{{.Job.InterruptBy}} が中断しました。</span></div>
 {{- end}}
 {{template "job-progress" .}}
+{{template "job-undo" .}}
 {{- end}}
+{{- end}}
+{{- end}}
+
+{{/* テナント単位のジョブを元に戻す欄（TB15）。元に戻すジョブそのものには出さない。 */}}
+{{define "job-undo" -}}
+{{- if and .Job.TenantJob (not .Job.UndoOf) (ne .Job.Kind "tenant.undo") (not .Job.Active)}}
+<div class="card bg-base-100 shadow mt-4">
+  <div class="card-body">
+    <h2 class="card-title">このジョブの前に戻す</h2>
+    <p class="text-sm">このジョブが実際に変えた加入者は {{.Changes}} 人です。戻すのは、その加入者のうち今もこのジョブの書いた値のままの人だけです（その後に別の操作で変わった人は「飛ばした」になります）。戻せるのは 1 回だけです。</p>
+    {{- with .Undo.ID}}
+    <p>元に戻すジョブ: <a class="link" href="/jobs/{{.}}">ジョブ {{.}}</a>（{{jobState $.Undo.State}}）</p>
+    {{- end}}
+    {{- if .CanUndo}}
+    <form id="job-undo" method="post" action="/jobs/{{.Job.ID}}/undo" autocomplete="off">
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">理由{{if .UndoReasonRequired}}（必須）{{else}}（任意）{{end}}</legend>
+        <input name="reason" value="{{.Reason}}" maxlength="500" class="input w-full max-w-xl">
+      </fieldset>
+    </form>
+    <div><button type="button" class="btn btn-warning btn-sm mt-2" command="show-modal" commandfor="job-undo-dialog">このジョブの前に戻す</button></div>
+    {{template "confirm" (dict "ID" "job-undo-dialog" "Title" "このジョブの前に戻す" "Form" "job-undo" "Label" "戻す" "Class" "btn-warning"
+      "Message" (printf "このジョブが変えた %d 人を、変える前の値に戻すジョブを出します。よろしいですか？" .Changes))}}
+    {{- end}}
+  </div>
+</div>
 {{- end}}
 {{- end}}
 
@@ -118,9 +160,15 @@
         <span>{{.Job.Done}} / {{.Job.Total}}</span>
       </div>
       <div class="stats stats-vertical sm:stats-horizontal w-full">
+        {{- if .Job.TenantJob}}
+        <div class="stat"><div class="stat-title">変えた</div><div class="stat-value text-2xl">{{.Job.OK}}</div></div>
+        <div class="stat"><div class="stat-title">変更なし</div><div class="stat-value text-2xl">{{.Job.Unchanged}}</div></div>
+        <div class="stat"><div class="stat-title">飛ばした</div><div class="stat-value text-2xl">{{.Job.Skipped}}</div></div>
+        {{- else}}
         <div class="stat"><div class="stat-title">成功</div><div class="stat-value text-2xl">{{.Job.OK}}</div></div>
         <div class="stat"><div class="stat-title">既にある</div><div class="stat-value text-2xl">{{.Job.Exists}}</div></div>
         <div class="stat"><div class="stat-title">ない</div><div class="stat-value text-2xl">{{.Job.Absent}}</div></div>
+        {{- end}}
         <div class="stat"><div class="stat-title">失敗</div><div class="stat-value text-2xl{{if .Job.Failed}} text-error{{end}}">{{.Job.Failed}}</div></div>
         <div class="stat"><div class="stat-title">未処理</div><div class="stat-value text-2xl">{{.Job.Unprocessed}}</div></div>
         {{- if .Job.Excluded}}<div class="stat"><div class="stat-title">除いた</div><div class="stat-value text-2xl">{{.Job.Excluded}}</div></div>{{end}}
@@ -129,7 +177,7 @@
   </div>
   {{- if .Rows}}
   <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-    <h2 class="font-semibold">成功以外の行{{if .MoreRows}}（最初の {{len .Rows}} 行）{{end}}</h2>
+    <h2 class="font-semibold">{{if .Job.TenantJob}}失敗・飛ばした・未処理の加入者{{else}}成功以外の行{{end}}{{if .MoreRows}}（最初の {{len .Rows}} 行）{{end}}</h2>
     <a class="btn btn-sm" href="/jobs/{{.Job.ID}}/rows.csv">CSV で取り出す</a>
   </div>
   <div class="overflow-x-auto bg-base-100 rounded-box shadow">

@@ -65,14 +65,16 @@ type subscriberListData struct {
 	// Staff は、テナント・AMF・SQN の列と、テナントの絞り込みを出すか（C・D）。
 	Staff                      bool
 	CanVecgenNew, CanRadiusNew bool
-	Query                      listQuery
-	Filter                     tenantFilter
-	Tenants                    tenantInfo
-	Sources                    []string
-	States                     []string
-	Rows                       []subscriberRow
-	Total                      int64
-	Cursor, Next               string
+	// BulkURL はテナント全員の一括変更の入口（テナントの管理者だけ。運用担当・システム管理者はテナントの詳細から）。
+	BulkURL      string
+	Query        listQuery
+	Filter       tenantFilter
+	Tenants      tenantInfo
+	Sources      []string
+	States       []string
+	Rows         []subscriberRow
+	Total        int64
+	Cursor, Next string
 	// FetchError は、下流を読めず一部の列を出せなかったときの文。
 	FetchError string
 	Error      string
@@ -102,7 +104,8 @@ var filterStates = []string{db.StateActive, db.StateInactive, db.StateTerminated
 func (h *Handler) subscribers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d := subscriberListData{Staff: isStaff(r), CanVecgenNew: can(r, authz.VecgenRegister), CanRadiusNew: can(r, authz.RadiusRegister),
-		Cursor: q.Get("cursor"), States: filterStates}
+		BulkURL: tenantBulkURL(r),
+		Cursor:  q.Get("cursor"), States: filterStates}
 	t, err := h.tenants(r)
 	if err != nil {
 		h.dbUnavailable(w, r, err)
@@ -211,8 +214,8 @@ func (h *Handler) fillRows(r *http.Request, rows []subscriberRow, staff bool) st
 // subscriberPerm は詳細の画面で出す操作。
 type subscriberPerm struct {
 	// External は回線の外部の番号を設定できるか。
-	External                                                                                         bool
-	State, Reinstate, Delete, VecgenEdit, SourceEdit, PolicyEdit, Move, VecgenNew, RadiusNew, Detail bool
+	External                                                                                                    bool
+	State, Terminate, Reinstate, Delete, VecgenEdit, SourceEdit, PolicyEdit, Move, VecgenNew, RadiusNew, Detail bool
 }
 
 type subscriberData struct {
@@ -269,8 +272,9 @@ func (h *Handler) loadSubscriber(r *http.Request, e db.Entry) subscriberData {
 	a := userFrom(r.Context()).Actor()
 	allowed := func(op authz.Op) bool { return authz.Allowed(a, op, e.TenantID) }
 	d := subscriberData{Entry: e, Staff: isStaff(r), Key: newIdemKey(), Errors: fieldErrors{},
-		Perm: subscriberPerm{State: allowed(authz.SubscriberStateChange), Reinstate: allowed(authz.SubscriberReinstate),
-			Delete: allowed(authz.SubscriberDelete), VecgenEdit: allowed(authz.VecgenUpdate), SourceEdit: allowed(authz.SourceUpdate),
+		Perm: subscriberPerm{State: allowed(authz.SubscriberStateChange), Terminate: allowed(authz.SubscriberTerminate),
+			Reinstate: allowed(authz.SubscriberReinstate),
+			Delete:    allowed(authz.SubscriberDelete), VecgenEdit: allowed(authz.VecgenUpdate), SourceEdit: allowed(authz.SourceUpdate),
 			PolicyEdit: allowed(authz.PolicyUpdate), Move: allowed(authz.TenantMove), VecgenNew: allowed(authz.VecgenRegister),
 			RadiusNew: allowed(authz.RadiusRegister), Detail: allowed(authz.SubscriberDetailView), External: allowed(authz.ExternalIDUpdate)}}
 	t, err := h.tenants(r)
@@ -450,6 +454,11 @@ func (h *Handler) subscriberState(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(sides) == 0 || !db.ValidState(state) || len([]rune(reason)) > maxReasonLen {
 		h.renderError(w, r, http.StatusBadRequest, "入力を読み取れませんでした。画面を開き直してください。")
+		return
+	}
+	// 解約はテナントの管理者・運用担当・システム管理者だけ（TB17）。
+	if state == db.StateTerminated && !authz.Allowed(userFrom(r.Context()).Actor(), authz.SubscriberTerminate, e.TenantID) {
+		h.forbidden(w, r)
 		return
 	}
 	key := formIdemKey(r, "idem")

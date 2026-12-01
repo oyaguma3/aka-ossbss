@@ -91,6 +91,11 @@ type DB interface {
 	CreateJob(ctx context.Context, c db.JobCreate, seal func(id int64) ([]byte, error)) (db.Job, error)
 	Job(ctx context.Context, id int64) (db.Job, error)
 	ListJobs(ctx context.Context, tenant int64, limit int) ([]db.Job, error)
+	TenantIMSIs(ctx context.Context, tenant int64) ([]string, error)
+	TenantBreakdown(ctx context.Context, tenant int64) (db.TenantBreakdown, error)
+	JobChangeIMSIs(ctx context.Context, id int64) ([]string, error)
+	CountJobChanges(ctx context.Context, id int64) (int, error)
+	JobUndo(ctx context.Context, id int64) (db.Job, bool, error)
 	ActiveJobs(ctx context.Context) ([]db.Job, error)
 	JobDeletedIMSIs(ctx context.Context, id int64) ([]string, error)
 	ConfirmJob(ctx context.Context, id int64, deletedChoice, deletedReason string) (db.Job, error)
@@ -376,6 +381,13 @@ func (h *Handler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /jobs/{id}/confirm", h.jobConfirm)
 	mux.HandleFunc("POST /jobs/{id}/cancel", h.jobCancel)
 	mux.HandleFunc("POST /jobs/{id}/interrupt", h.jobInterrupt)
+	mux.HandleFunc("POST /jobs/{id}/undo", h.jobUndo)
+
+	// テナント単位の一括変更（v1.2.0 の TB1〜TB17）。
+	mux.HandleFunc("GET /tenants/{id}/bulk", h.tenantBulk)
+	mux.HandleFunc("POST /tenants/{id}/bulk/rules", h.tenantBulkRules)
+	mux.HandleFunc("POST /tenants/{id}/bulk/preview", h.tenantBulkPreview)
+	mux.HandleFunc("POST /tenants/{id}/bulk", h.tenantBulkCreate)
 
 	// 突き合わせ（設計概要 §9。Y12）。
 	mux.HandleFunc("GET /reconcile", h.reconcileList)

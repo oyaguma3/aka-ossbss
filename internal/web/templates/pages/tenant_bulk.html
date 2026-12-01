@@ -1,0 +1,150 @@
+{{define "content" -}}
+{{- with .Data}}
+<div class="breadcrumbs text-sm mb-2"><ul><li><a href="/subscribers?tenant={{.TenantID}}">加入者</a></li><li>テナント全員の一括変更</li></ul></div>
+<h1 class="text-2xl font-bold mb-4">テナント全員の一括変更 <span class="text-base font-normal text-base-content/60">{{.TenantName}}</span></h1>
+{{template "alerts" (dict "Error" .Error)}}
+{{- if .Open.ID}}
+<div role="alert" class="alert alert-warning mb-4">
+  <span>このテナントには、待ちか実行中の一括変更があります（<a class="link" href="/jobs/{{.Open.ID}}">ジョブ {{.Open.ID}}</a>）。終わるまで新しく出せません。</span>
+</div>
+{{- end}}
+
+<div class="card bg-base-100 shadow mb-4">
+  <div class="card-body">
+    <h2 class="card-title">対象の加入者 <span class="text-base font-normal">{{.Breakdown.Total}} 人</span></h2>
+    <p class="text-sm text-base-content/60">台帳でこのテナントに属し、削除済みでない加入者です。「投入する」を押した時点の加入者に固めます（その後に登録された加入者には効きません）。</p>
+    <div class="overflow-x-auto">
+      <table class="table table-sm w-auto">
+        <thead><tr><th></th><th>使用中</th><th>停止中</th><th>解約</th><th>登録なし</th></tr></thead>
+        <tbody>
+          <tr><th>vecgen 側</th><td>{{index .Breakdown.Vecgen "active"}}</td><td>{{index .Breakdown.Vecgen "inactive"}}</td><td>{{index .Breakdown.Vecgen "terminated"}}</td><td>{{index .Breakdown.Vecgen "absent"}}</td></tr>
+          <tr><th>radius 側</th><td>{{index .Breakdown.Radius "active"}}</td><td>{{index .Breakdown.Radius "inactive"}}</td><td>{{index .Breakdown.Radius "terminated"}}</td><td>{{index .Breakdown.Radius "absent"}}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-sm">片側だけに登録: {{.Breakdown.OneSided}} 人 ／ 確かめ中: {{.Breakdown.CheckNeeded}} 人{{if .Breakdown.CheckNeeded}}（確かめ中の加入者は失敗に数えます。突き合わせで解消してから出してください）{{end}}</p>
+  </div>
+</div>
+
+{{- if .Preview}}
+{{template "tenant-bulk-confirm" .}}
+{{- else}}
+<div role="tablist" class="tabs tabs-border mb-4 flex-wrap">
+  {{- if .CanChange}}
+  <a role="tab" href="/tenants/{{.TenantID}}/bulk?op=state" class="tab{{if eq .Op "state"}} tab-active{{end}}">状態（使用中・停止中）</a>
+  <a role="tab" href="/tenants/{{.TenantID}}/bulk?op=policy" class="tab{{if eq .Op "policy"}} tab-active{{end}}">認可ポリシー</a>
+  {{- end}}
+  {{- if .CanTerminate}}
+  <a role="tab" href="/tenants/{{.TenantID}}/bulk?op=terminate" class="tab{{if eq .Op "terminate"}} tab-active{{end}}">解約</a>
+  {{- end}}
+</div>
+<form class="card bg-base-100 shadow" method="post" action="/tenants/{{.TenantID}}/bulk/preview" autocomplete="off">
+  <div class="card-body">
+    <input type="hidden" name="bulk_op" value="{{.Op}}">
+    {{template "field-error" .Errors.op}}
+    {{- if eq .Op "state"}}
+    <h2 class="card-title">状態の一括変更</h2>
+    <p class="text-sm text-base-content/60">両側（vecgen 側・radius 側）を変えます。止めるときは radius 側から、使うときは vecgen 側から変えます。既にその状態の加入者は「変更なし」、解約の側は変えません。</p>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">行き先</legend>
+      <label class="label cursor-pointer gap-2"><input type="radio" name="state" value="inactive" class="radio radio-sm"{{if ne .State "active"}} checked{{end}}>全員を止める（停止中）</label>
+      <label class="label cursor-pointer gap-2"><input type="radio" name="state" value="active" class="radio radio-sm"{{if eq .State "active"}} checked{{end}}>全員を使う（使用中）</label>
+      {{template "field-error" .Errors.state}}
+    </fieldset>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">理由（任意）</legend>
+      <input name="reason" value="{{.Reason}}" maxlength="500" class="input w-full max-w-xl{{if .Errors.reason}} input-error{{end}}">
+      {{template "field-error" .Errors.reason}}
+    </fieldset>
+    {{- else if eq .Op "policy"}}
+    <h2 class="card-title">認可ポリシーの一括書き換え</h2>
+    <p class="text-sm text-base-content/60">radius 側に登録のある全員のルールを、下のルールの組で置き換えます（解約の加入者は変えません）。既に同じルールの加入者は「変更なし」です。</p>
+    {{template "job-rules" .}}
+    {{- else}}
+    <h2 class="card-title">テナント全員の解約</h2>
+    <div role="alert" class="alert alert-error my-2">
+      <span>両側を解約（Terminated）にします。解約から戻せるのはシステム管理者だけです。間違えたときは、ジョブの詳細の「このジョブの前に戻す」で戻せます。</span>
+    </div>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">理由（必須）</legend>
+      <input name="reason" value="{{.Reason}}" maxlength="500" class="input w-full max-w-xl{{if .Errors.reason}} input-error{{end}}">
+      {{template "field-error" .Errors.reason}}
+    </fieldset>
+    {{- end}}
+    <p class="text-sm text-base-content/60">次の画面で人数を確かめてから投入します。この時点では何も変えません。</p>
+    <div class="card-actions mt-2"><button type="submit" class="btn btn-primary">確かめる</button></div>
+  </div>
+</form>
+{{- end}}
+{{- end}}
+{{- end}}
+
+{{/* 確認の画面。投入のフォームは入力をそのまま隠して送り直す（サーバーで確かめ直す）。 */}}
+{{define "tenant-bulk-confirm" -}}
+<div class="card bg-base-100 shadow mb-4">
+  <div class="card-body">
+    <h2 class="card-title">確認: {{.OpLabel}}</h2>
+    <ul class="list-disc pl-6">
+      <li>対象: {{.Breakdown.Total}} 人</li>
+      {{- if .PreviewError}}
+      <li>変わる人数の見込み: 数えられませんでした</li>
+      {{- else}}
+      <li>変わる人数の見込み: <strong>{{.Changes}} 人</strong>（ほかは「変更なし」か「飛ばした」になります）</li>
+      {{- end}}
+      {{- if and (ne .Op "terminate") (index .Breakdown.Vecgen "terminated")}}<li>解約の側は変えません。</li>{{end}}
+    </ul>
+    {{- with .PreviewError}}<div role="alert" class="alert alert-warning my-2"><span>{{.}}</span></div>{{end}}
+    {{- if eq .Op "state" "terminate"}}
+    <p class="text-sm">止めても解約しても、いま接続中のセッションはその場では切れません。次の認証（Session-Timeout などでの認証し直し）から拒否します。</p>
+    {{- end}}
+    {{- if eq .Op "policy"}}
+    <h3 class="font-semibold mt-2">書き換えるルールの組</h3>
+    {{- range .Rules}}<div class="font-mono text-sm">NAS {{.NASID}} / SSID {{.SSIDs}}{{with .VLANID}} / VLAN {{.}}{{end}}{{with .SessionTimeout}} / {{.}} 秒{{end}}</div>{{end}}
+    {{- if .RuleGroups}}
+    <h3 class="font-semibold mt-2">今のルールの組（radius 側の、解約でない加入者）</h3>
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead><tr><th>人数</th><th>ルール</th><th></th></tr></thead>
+        <tbody>
+          {{- range .RuleGroups}}
+          <tr>
+            <td>{{.Count}}</td>
+            <td>{{range .Rules}}<div class="font-mono text-sm">NAS {{.NASID}} / SSID {{joinStrings .SSIDs}}{{with .VLANID}} / VLAN {{.}}{{end}}{{with .SessionTimeout}} / {{.}} 秒{{end}}</div>{{end}}</td>
+            <td>{{if .Same}}<span class="badge badge-sm">変更なし</span>{{end}}</td>
+          </tr>
+          {{- end}}
+        </tbody>
+      </table>
+    </div>
+    {{- end}}
+    {{- end}}
+    {{- with .Reason}}<p class="text-sm">理由: {{.}}</p>{{end}}
+
+    <form id="tenant-bulk-submit" method="post" action="/tenants/{{.TenantID}}/bulk" autocomplete="off">
+      <input type="hidden" name="bulk_op" value="{{.Op}}">
+      <input type="hidden" name="state" value="{{.State}}">
+      <input type="hidden" name="reason" value="{{.Reason}}">
+      {{- if eq .Op "policy"}}
+      {{- range .Rules}}
+      <input type="hidden" name="nas_id" value="{{.NASID}}"><input type="hidden" name="ssids" value="{{.SSIDs}}">
+      <input type="hidden" name="vlan_id" value="{{.VLANID}}"><input type="hidden" name="session_timeout" value="{{.SessionTimeout}}">
+      {{- end}}
+      {{- end}}
+      {{- if eq .Op "terminate"}}
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">確認のため、テナントの名前「{{.TenantName}}」を入力してください</legend>
+        <input name="confirm_name" value="{{.ConfirmName}}" maxlength="100" class="input w-full max-w-md{{if .Errors.confirm_name}} input-error{{end}}">
+        {{template "field-error" .Errors.confirm_name}}
+      </fieldset>
+      {{- end}}
+    </form>
+    <div class="flex flex-wrap gap-2 mt-2">
+      <button type="button" class="btn {{if eq .Op "terminate"}}btn-error{{else}}btn-primary{{end}}" command="show-modal" commandfor="tenant-bulk-dialog"{{if .Open.ID}} disabled{{end}}>投入する</button>
+      <a class="btn btn-ghost" href="/tenants/{{.TenantID}}/bulk?op={{.Op}}">入力に戻る</a>
+    </div>
+    {{template "confirm" (dict "ID" "tenant-bulk-dialog" "Title" .OpLabel "Form" "tenant-bulk-submit" "Label" "投入する"
+      "Class" (ternary (eq .Op "terminate") "btn-error" "btn-primary")
+      "Message" (printf "「%s」の加入者全員（%d 人）に「%s」を行います。処理した加入者は自動では戻しません（ジョブの詳細から「このジョブの前に戻す」を出せます）。よろしいですか？" .TenantName .Breakdown.Total .OpLabel))}}
+  </div>
+</div>
+{{- end}}

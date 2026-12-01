@@ -339,8 +339,13 @@ func TestStateOperations(t *testing.T) {
 	delete(e.pv.errs, "vecgen.state.inactive")
 
 	// 解約からは状態を変えられない（下流に送らない）。戻すのはシステム管理者だけで、理由が要る。
-	post(ha, p+"/state", form("side", "radius", "state", "terminated"))
+	// 1 件ずつの解約はテナントの管理者・運用担当・システム管理者だけ（TB17）。
 	n := len(e.pv.writes())
+	if w := post(ha, p+"/state", form("side", "radius", "state", "terminated")); w.Code != 403 || len(e.pv.writes()) != n {
+		t.Errorf("A terminates = %d", w.Code)
+	}
+	post(e.handler(t, "b@example.com"), p+"/state", form("side", "radius", "state", "terminated"))
+	n = len(e.pv.writes())
 	if w := post(ha, p+"/state", form("side", "radius", "state", "active")); w.Code != 409 || len(e.pv.writes()) != n {
 		t.Errorf("from terminated = %d", w.Code)
 	}

@@ -113,6 +113,8 @@ type tenantData struct {
 	Error                   string
 	// CanManage は名前の変更と削除を出すか。CanExternal は外部の顧客番号の変更を出すか。
 	CanManage, CanExternal bool
+	// CanBulk はテナント全員の一括変更の入口を出すか。
+	CanBulk bool
 }
 
 // InUse は、属するもの（所属の記録・アカウント）が残っているか。
@@ -145,7 +147,8 @@ func (h *Handler) renderTenant(w http.ResponseWriter, r *http.Request, id int64,
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	d := tenantData{Tenant: t, Name: t.Name, External: t.ExternalCustomerID, CanManage: can(r, authz.TenantManage), CanExternal: can(r, authz.ExternalIDUpdate)}
+	d := tenantData{Tenant: t, Name: t.Name, External: t.ExternalCustomerID, CanManage: can(r, authz.TenantManage), CanExternal: can(r, authz.ExternalIDUpdate),
+		CanBulk: can(r, authz.TenantBulkChange) || can(r, authz.TenantBulkTerminate)}
 	if mutate != nil {
 		mutate(&d)
 	}

@@ -42,6 +42,10 @@ var table = map[Op]string{
 	EdgeView:              "xxoo",
 	EdgeOperate:           "xxoo",
 	EdgeManage:            "xxxo",
+	SubscriberTerminate:   "xtoo",
+	TenantBulkChange:      "xtoo",
+	TenantBulkTerminate:   "xxxo",
+	TenantJobView:         "xtoo",
 }
 
 func TestAllowedMatrix(t *testing.T) {
