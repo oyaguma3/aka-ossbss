@@ -14,7 +14,7 @@
     <h3 class="text-lg font-bold">{{.Title}}</h3>
     <p class="py-4">{{.Message}}</p>
     <div class="modal-action">
-      <form method="dialog"><button class="btn">やめる</button></form>
+      <form method="dialog"><button class="btn btn-outline">やめる</button></form>
       <button type="submit" form="{{.Form}}" class="btn {{.Class}}">{{.Label}}</button>
     </div>
   </div>
@@ -77,7 +77,7 @@
 {{define "more-button" -}}
 <div id="audit-pager" class="mt-4">
   {{- with .URL}}
-  <button type="button" class="btn btn-sm" hx-get="{{.}}" hx-target="#audit-pager" hx-swap="outerHTML">さらに古いものを表示</button>
+  <button type="button" class="btn btn-sm btn-outline" hx-get="{{.}}" hx-target="#audit-pager" hx-swap="outerHTML">さらに古いものを表示</button>
   {{- end}}
 </div>
 {{- end}}
@@ -210,10 +210,10 @@
     <p>エッジの切断、反映の失敗、証明書と CRL の期限の警告はありません。</p>
     {{- end}}
     {{- if .StoppedRollouts}}
-    <div role="alert" class="alert alert-error mb-2"><span>反映し直しが止まったエッジがあります: {{range $i, $e := .StoppedRollouts}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e}}">{{$e}}</a>{{end}}。失敗した理由を確かめて、続けるか取り消してください。</span></div>
+    <div role="alert" class="alert alert-error mb-2"><span>反映し直しが止まったエッジがあります: {{range $i, $e := .StoppedRollouts}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e}}/rollouts">{{$e}}</a>{{end}}。失敗した理由を確かめて、続けるか取り消してください。</span></div>
     {{- end}}
     {{- if .Stale}}
-    <div role="alert" class="alert alert-warning mb-2"><span>コンテナのひな形か設定の書き方が古いテナントのあるエッジ: {{range $i, $e := .Stale}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e.EdgeID}}">{{$e.EdgeID}}</a>（{{$e.Count}}）{{end}}。エッジの画面で少しずつ反映し直してください。</span></div>
+    <div role="alert" class="alert alert-warning mb-2"><span>コンテナのひな形か設定の書き方が古いテナントのあるエッジ: {{range $i, $e := .Stale}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e.EdgeID}}/rollouts">{{$e.EdgeID}}</a>（{{$e.Count}}）{{end}}。エッジの画面で少しずつ反映し直してください。</span></div>
     {{- end}}
     {{- if .Disconnected}}
     <div role="alert" class="alert alert-error mb-2"><span>届かないエッジがあります: {{range $i, $e := .Disconnected}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e}}">{{$e}}</a>{{end}}。反映はこのエッジを飛ばして続けます。</span></div>
@@ -290,14 +290,14 @@
     <div class="flex flex-wrap items-center justify-between gap-2">
       <strong>ルール {{.No}}</strong>
       <div class="join">
-        <button type="button" class="btn btn-sm join-item" name="op" value="up:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout"{{if .First}} disabled{{end}} aria-label="ルール {{.No}} を上へ">上へ</button>
-        <button type="button" class="btn btn-sm join-item" name="op" value="down:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout"{{if .Last}} disabled{{end}} aria-label="ルール {{.No}} を下へ">下へ</button>
+        <button type="button" class="btn btn-sm btn-outline join-item" name="op" value="up:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout"{{if .First}} disabled{{end}} aria-label="ルール {{.No}} を上へ">上へ</button>
+        <button type="button" class="btn btn-sm btn-outline join-item" name="op" value="down:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout"{{if .Last}} disabled{{end}} aria-label="ルール {{.No}} を下へ">下へ</button>
         <button type="button" class="btn btn-sm btn-error btn-outline join-item" name="op" value="remove:{{.Index}}" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout" aria-label="ルール {{.No}} を削除">削除</button>
       </div>
     </div>
     {{template "rule-fields" .}}
   </div>
   {{- end}}
-  <div><button type="button" class="btn btn-sm" name="op" value="add" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout">ルールを追加</button></div>
+  <div><button type="button" class="btn btn-sm btn-outline" name="op" value="add" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout">ルールを追加</button></div>
 </div>
 {{- end}}

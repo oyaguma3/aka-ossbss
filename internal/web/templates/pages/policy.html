@@ -25,8 +25,8 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <strong>ルール {{.No}}</strong>
           <div class="join">
-            <button type="button" class="btn btn-sm join-item" name="op" value="up:{{.Index}}" hx-post="/subscribers/{{$.IMSI}}/policy/edit"{{if .First}} disabled{{end}} aria-label="ルール {{.No}} を上へ">上へ</button>
-            <button type="button" class="btn btn-sm join-item" name="op" value="down:{{.Index}}" hx-post="/subscribers/{{$.IMSI}}/policy/edit"{{if .Last}} disabled{{end}} aria-label="ルール {{.No}} を下へ">下へ</button>
+            <button type="button" class="btn btn-sm btn-outline join-item" name="op" value="up:{{.Index}}" hx-post="/subscribers/{{$.IMSI}}/policy/edit"{{if .First}} disabled{{end}} aria-label="ルール {{.No}} を上へ">上へ</button>
+            <button type="button" class="btn btn-sm btn-outline join-item" name="op" value="down:{{.Index}}" hx-post="/subscribers/{{$.IMSI}}/policy/edit"{{if .Last}} disabled{{end}} aria-label="ルール {{.No}} を下へ">下へ</button>
             <button type="button" class="btn btn-sm btn-error btn-outline join-item" name="op" value="remove:{{.Index}}" hx-post="/subscribers/{{$.IMSI}}/policy/edit" aria-label="ルール {{.No}} を削除">削除</button>
           </div>
         </div>
@@ -35,7 +35,7 @@
       {{- else}}
       <p class="text-base-content/60">ルールがありません。保存するには 1 件以上が要ります。</p>
       {{- end}}
-      <div><button type="button" class="btn btn-sm" name="op" value="add" hx-post="/subscribers/{{.IMSI}}/policy/edit">ルールを追加</button></div>
+      <div><button type="button" class="btn btn-sm btn-outline" name="op" value="add" hx-post="/subscribers/{{.IMSI}}/policy/edit">ルールを追加</button></div>
       <div class="card-actions items-center mt-2">
         <button type="submit" class="btn btn-primary"{{if .Terminated}} disabled{{end}}>保存</button>
         <span class="text-sm text-base-content/60">保存すると、この内容でルール全体を置き換えます（1〜32 件）。次の認証から使います。</span>

@@ -35,24 +35,13 @@
 <div id="edge">
   <h1 class="text-2xl font-bold mb-4">エッジ {{.Edge.ID}}</h1>
   {{template "alerts" (dict "Message" .Message "Error" .Error)}}
-  <div class="card bg-base-100 shadow mb-6">
-    <div class="card-body">
-      <table class="table table-sm">
-        <tbody>
-          <tr><th class="w-48">名前</th><td>{{.Edge.Name}}</td></tr>
-          <tr><th>配置 / 容量</th><td>{{.Edge.Placements}} / {{.Edge.Capacity}}</td></tr>
-          <tr><th>接続</th><td>
-            {{- if not .Registered}}<span class="badge badge-warning">不明</span> aka-provisioner の登録簿にないか、aka-provisioner に接続できません。
-            {{- else if .Status.Reachable}}<span class="badge badge-success">接続中</span>
-            {{- else}}<span class="badge badge-error">切断</span> {{or .Status.Hint .Status.Error}}{{end}}</td></tr>
-          {{- if .Registered}}<tr><th>管理API</th><td class="font-mono">{{.Status.URL}}</td></tr>
-          <tr><th>サーバー証明書の期限</th><td>{{datetime .Status.ServerCertificate.NotAfter}}</td></tr>{{end}}
-          <tr><th>DNS の A レコード</th><td class="font-mono">{{if .Domain}}{{.Edge.ID}}.{{.Domain}} → {{.Edge.PublicAddr}}{{else}}radsec-ca に届かないので、名前を出せません（公開のアドレス {{.Edge.PublicAddr}}）。{{end}}</td></tr>
-          <tr><th>台帳に足した日時</th><td>{{datetime .Edge.CreatedAt}}（{{.Edge.CreatedBy}}）</td></tr>
-        </tbody>
-      </table>
-    </div>
+  {{- /* タブ（UI11）。操作の結果は、その操作のあるタブを描いて #edge を差し替える。 */}}
+  <div role="tablist" class="tabs tabs-border mb-4">
+    <a role="tab" href="/edges/{{.Edge.ID}}" class="tab{{if eq .Tab "overview"}} tab-active{{end}}">概要</a>
+    <a role="tab" href="/edges/{{.Edge.ID}}/tenants" class="tab{{if eq .Tab "tenants"}} tab-active{{end}}">置いているテナント（{{len .Tenants}}）</a>
+    <a role="tab" href="/edges/{{.Edge.ID}}/rollouts" class="tab{{if eq .Tab "rollouts"}} tab-active{{end}}">ひな形と反映し直し{{with .Stale}} <span class="badge badge-warning badge-sm ml-1">古いテナント {{len .}}</span>{{end}}</a>
   </div>
+  {{- if eq .Tab "tenants"}}
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body overflow-x-auto">
       <h2 class="card-title">置いているテナント</h2>
@@ -68,6 +57,7 @@
       </table>
     </div>
   </div>
+  {{- else if eq .Tab "rollouts"}}
   {{- /* コンテナのひな形と設定の書き方（段階 6-0 の U6-7・U6-8）。エッジを上げた後に、古いテナントを選んで少しずつ反映し直す。
          反映し直した後に前の形へ戻せるように、今の形で前の形に戻せるテナントも古いテナントの後に出す（U6-14）。 */}}
   {{- $active := false}}{{range .Rollouts}}{{if .Active}}{{$active = true}}{{end}}{{end}}
@@ -101,7 +91,7 @@
         {{- if .Stale}}
         <button type="submit" name="mode" value="latest" class="btn btn-primary btn-sm">選んだテナントを今の形で反映し直す</button>
         {{- end}}
-        <button type="submit" name="mode" value="previous" class="btn btn-sm">選んだテナントを前の形に戻す</button>
+        <button type="submit" name="mode" value="previous" class="btn btn-sm btn-outline">選んだテナントを前の形に戻す</button>
       </div>
       {{- else if $active}}<p class="text-sm text-base-content/60">反映し直しが動いているか止まっている間は、新しく始められません。</p>{{end}}
       </form>
@@ -128,6 +118,25 @@
       {{- end}}
     </div>
   </div>
+  {{- else}}
+  <div class="card bg-base-100 shadow mb-6">
+    <div class="card-body">
+      <table class="table table-sm">
+        <tbody>
+          <tr><th class="w-48">名前</th><td>{{.Edge.Name}}</td></tr>
+          <tr><th>配置 / 容量</th><td>{{.Edge.Placements}} / {{.Edge.Capacity}}</td></tr>
+          <tr><th>接続</th><td>
+            {{- if not .Registered}}<span class="badge badge-warning">不明</span> aka-provisioner の登録簿にないか、aka-provisioner に接続できません。
+            {{- else if .Status.Reachable}}<span class="badge badge-success">接続中</span>
+            {{- else}}<span class="badge badge-error">切断</span> {{or .Status.Hint .Status.Error}}{{end}}</td></tr>
+          {{- if .Registered}}<tr><th>管理API</th><td class="font-mono">{{.Status.URL}}</td></tr>
+          <tr><th>サーバー証明書の期限</th><td>{{datetime .Status.ServerCertificate.NotAfter}}</td></tr>{{end}}
+          <tr><th>DNS の A レコード</th><td class="font-mono">{{if .Domain}}{{.Edge.ID}}.{{.Domain}} → {{.Edge.PublicAddr}}{{else}}radsec-ca に届かないので、名前を出せません（公開のアドレス {{.Edge.PublicAddr}}）。{{end}}</td></tr>
+          <tr><th>台帳に追加した日時</th><td>{{datetime .Edge.CreatedAt}}（{{.Edge.CreatedBy}}）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body overflow-x-auto">
       <h2 class="card-title">エッジにしかないテナント</h2>
@@ -148,6 +157,7 @@
   <button type="button" class="btn btn-error btn-outline" command="show-modal" commandfor="dialog-edge-delete">台帳から消す</button>
   {{template "confirm" (dict "ID" "dialog-edge-delete" "Title" "エッジを台帳から消す" "Form" "edge-delete" "Label" "消す" "Class" "btn-error"
     "Message" (printf "エッジ %s を台帳から消します。同じ ID で登録し直せます。よろしいですか？" .Edge.ID))}}
+  {{- end}}
   {{- end}}
 </div>
 {{- end}}

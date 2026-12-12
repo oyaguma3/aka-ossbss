@@ -16,7 +16,7 @@
     <input name="imsi" value="{{.IMSIs}}" maxlength="1700" spellcheck="false" class="input w-96 max-w-full font-mono"
       placeholder="{{if .Filter.Selectable}}カンマ区切りで 100 件まで{{else}}15 桁（空なら自分のテナントのすべて）{{end}}">
   </fieldset>
-  <button type="submit" class="btn">表示</button>
+  <button type="submit" class="btn btn-outline">表示</button>
 </form>
 {{- if and .Filter.Selectable (not .Queried) (not .Error)}}
 <p class="text-base-content/60 mb-4">テナントか IMSI を選んでください（どちらか一方）。</p>
@@ -51,7 +51,7 @@
   </table>
 </div>
 <div class="flex flex-wrap gap-2 mt-4">
-  {{- if .Next}}<a class="btn btn-sm" href="{{.NextURL}}">次のページ</a>{{end}}
+  {{- if .Next}}<a class="btn btn-sm btn-outline" href="{{.NextURL}}">次のページ</a>{{end}}
 </div>
 {{- end}}
 <p class="text-sm text-base-content/60 mt-4">

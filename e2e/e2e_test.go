@@ -225,7 +225,12 @@ func newTenantAccount(t *testing.T, admin *browser, ops, cust, role string) (ten
 	admin.do("create a tenant", open(ops+"/tenants"),
 		typeIn(`form[hx-post="/tenants"] input[name="name"]`, tenant), submit(`form[hx-post="/tenants"]`))
 	admin.waitText(tenant)
-	admin.do("open the accounts", open(ops+"/accounts"), visible(`form[hx-post="/accounts"]`))
+	// 作成の欄は畳んであるので、見出しを押して開く。
+	admin.do("open the accounts", open(ops+"/accounts"), visible(`#account-create > summary`))
+	if got := admin.eval("open the form", `(() => { document.querySelector('#account-create > summary').click(); return "ok"; })()`); got != "ok" {
+		t.Fatal(got)
+	}
+	admin.do("see the form", visible(`form[hx-post="/accounts"]`))
 	if got := admin.eval("choose the role and the tenant", fmt.Sprintf(`(() => {
 		const f = document.querySelector('form[hx-post="/accounts"]');
 		f.querySelector('select[name="role"]').value = %q;

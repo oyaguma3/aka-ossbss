@@ -11,8 +11,8 @@
     {{- if .HasPassword}}
     <p class="text-sm">登録済みです。ログインのときに、パスワードと認証アプリの確認コードの両方を使います。</p>
     <div class="flex flex-wrap gap-2">
-      <a href="/me/password" class="btn btn-sm">パスワードを変える</a>
-      <a href="/me/totp" class="btn btn-sm">確認コードを付け直す</a>
+      <a href="/me/password" class="btn btn-sm btn-outline">パスワードを変える</a>
+      <a href="/me/totp" class="btn btn-sm btn-outline">確認コードを付け直す</a>
       {{- if .CanRemovePassword}}
       <form id="me-password-remove" method="post" action="/me/password/remove"></form>
       <button type="button" class="btn btn-sm btn-error btn-outline" command="show-modal" commandfor="dialog-password-remove">削除する</button>
@@ -25,7 +25,7 @@
     {{- end}}
     {{- else}}
     <p class="text-sm">登録していません。パスキーを使えない端末からもログインできるようにするときに登録します。</p>
-    <div><a href="/me/password/add" class="btn btn-sm">パスワードと確認コードを登録する</a></div>
+    <div><a href="/me/password/add" class="btn btn-sm btn-outline">パスワードと確認コードを登録する</a></div>
     {{- end}}
   </div>
 </div>
@@ -107,7 +107,7 @@
       </table>
     </div>
     {{- if gt (len .Sessions) 1}}
-    <form method="post" action="/me/sessions/revoke-others"><button type="submit" class="btn btn-sm">この端末以外を全部終える</button></form>
+    <form method="post" action="/me/sessions/revoke-others"><button type="submit" class="btn btn-sm btn-outline">この端末以外を全部終える</button></form>
     {{- end}}
   </div>
 </div>

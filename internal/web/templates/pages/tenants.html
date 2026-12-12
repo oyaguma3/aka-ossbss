@@ -7,7 +7,23 @@
 {{define "tenants-section" -}}
 <div id="tenants">
   {{template "alerts" (dict "Message" .Message "Error" .Error)}}
-  <div class="overflow-x-auto bg-base-100 rounded-box shadow mb-6">
+  {{- if .CanManage}}
+  <div class="card bg-base-100 shadow mb-6">
+    <div class="card-body">
+      <h2 class="card-title">作成</h2>
+      <form hx-post="/tenants" hx-target="#tenants" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">名前</legend>
+          <input name="name" value="{{.Name}}" required maxlength="100" class="input{{if .NameError}} input-error{{end}}">
+          {{- if .NameError}}{{template "field-error" .NameError}}{{else}}<p class="label">1〜100 文字（画面に出す名前）</p>{{end}}
+        </fieldset>
+        <button type="submit" class="btn btn-primary mb-6">作成する</button>
+      </form>
+    </div>
+  </div>
+  {{- end}}
+  <p class="text-sm text-base-content/60 mb-2">加入者の件数は台帳の数です（削除済みを除く）。ID はテナントの刻印の値で、削除したテナントの ID は使い回しません。</p>
+  <div class="overflow-x-auto bg-base-100 rounded-box shadow">
     <table class="table table-sm">
       <thead><tr><th>ID</th><th>名前</th><th>外部の顧客番号</th><th>加入者</th>{{if .CanManage}}<th>アカウント</th>{{end}}<th>作成日時</th></tr></thead>
       <tbody>
@@ -27,22 +43,5 @@
       </tbody>
     </table>
   </div>
-  <p class="text-sm text-base-content/60 mb-6">加入者の件数は台帳の数です（削除済みを除く）。ID はテナントの刻印の値で、削除したテナントの ID は使い回しません。</p>
-
-  {{- if .CanManage}}
-  <div class="card bg-base-100 shadow">
-    <div class="card-body">
-      <h2 class="card-title">作成</h2>
-      <form hx-post="/tenants" hx-target="#tenants" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">名前</legend>
-          <input name="name" value="{{.Name}}" required maxlength="100" class="input{{if .NameError}} input-error{{end}}">
-          {{- if .NameError}}{{template "field-error" .NameError}}{{else}}<p class="label">1〜100 文字（画面に出す名前）</p>{{end}}
-        </fieldset>
-        <button type="submit" class="btn btn-primary mb-6">作成する</button>
-      </form>
-    </div>
-  </div>
-  {{- end}}
 </div>
 {{- end}}

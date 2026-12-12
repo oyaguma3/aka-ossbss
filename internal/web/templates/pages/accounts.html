@@ -8,13 +8,49 @@
 <div id="accounts">
   {{template "alerts" (dict "Message" .Message "Error" .Error)}}
 
+  {{/* 作成は一覧の上に畳んで置く（UI8）。入力の誤りと、作成の直後（招待のリンク）では開く。招待のリンクは作成の欄のすぐ上に出す。 */ -}}
+  {{template "invite-link" .InviteLink}}
+  <details id="account-create" class="collapse collapse-arrow bg-base-100 shadow mb-6"{{if or .Form.Errors .Form.Email .InviteLink}} open{{end}}>
+    <summary class="collapse-title font-semibold">作成</summary>
+    <div class="collapse-content">
+      <form hx-post="/accounts" hx-target="#accounts" hx-swap="outerHTML" autocomplete="off">
+        <div class="grid gap-x-6 md:grid-cols-3">
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">メールアドレス</legend>
+            <input name="email" type="email" value="{{.Form.Email}}" required maxlength="64" class="input w-full{{if .Form.Errors.email}} input-error{{end}}">
+            {{- if .Form.Errors.email}}{{template "field-error" .Form.Errors.email}}{{else}}<p class="label">{{if .Login}}ログインに使うメールアドレス{{else}}Cloudflare Access でログインするメールアドレス{{end}}</p>{{end}}
+          </fieldset>
+          {{- if .Admin}}
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">役割</legend>
+            <select name="role" class="select w-full{{if .Form.Errors.role}} select-error{{end}}">
+              {{- range .Roles}}
+              <option value="{{.}}"{{if eq (printf "%s" .) $.Form.Role}} selected{{end}}>{{.Label}}</option>
+              {{- end}}
+            </select>
+            {{template "field-error" .Form.Errors.role}}
+          </fieldset>
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend">テナント</legend>
+            {{template "tenant-select" (dict "Value" .Form.Tenant "Tenants" .Tenants)}}
+            {{- if .Form.Errors.tenant}}{{template "field-error" .Form.Errors.tenant}}{{else}}<p class="label whitespace-normal">テナントユーザーとテナント管理者は必須。運用担当とシステム管理者は選ばない</p>{{end}}
+          </fieldset>
+          {{- end}}
+        </div>
+        {{- if not .Admin}}<p class="text-sm text-base-content/60 my-2">このテナントのテナントユーザーとして作成します。</p>{{end}}
+        <p class="text-sm text-base-content/60 my-2">メールアドレスは、英数字と . _ - と @ の 64 文字までです（+ などは使えません）。{{if .Login}}テナントユーザーとテナント管理者は、作成の後に出る招待のリンクを本人に渡してください（メールは送りません）。運用担当とシステム管理者は、Cloudflare Access のポリシーでもログインを許可してください。{{else}}作成した後に、Cloudflare Access のポリシーでもログインを許可してください。{{end}}</p>
+        <button type="submit" class="btn btn-primary">作成する</button>
+      </form>
+    </div>
+  </details>
+
   {{- if .Filter.Selectable}}
   <form method="get" action="/accounts" class="flex flex-wrap items-end gap-2 mb-4">
     <fieldset class="fieldset">
       <legend class="fieldset-legend">テナント</legend>
       <select name="tenant" class="select">{{template "tenant-filter-options" (dict "Value" .Filter.Value "Tenants" .Tenants "AllowNone" true)}}</select>
     </fieldset>
-    <button type="submit" class="btn">絞り込む</button>
+    <button type="submit" class="btn btn-outline">絞り込む</button>
   </form>
   {{- end}}
 
@@ -54,7 +90,7 @@
         <tbody>
           {{- range .Locks}}
           <tr><td class="font-mono">{{.Subject}}</td><td>{{datetime .LockedAt}}</td><td>{{datetime .Until}}</td>
-            <td><form method="post" action="/accounts/locks/unlock"><input type="hidden" name="subject" value="{{.Subject}}"><button type="submit" class="btn btn-sm">解除する</button></form></td></tr>
+            <td><form method="post" action="/accounts/locks/unlock"><input type="hidden" name="subject" value="{{.Subject}}"><button type="submit" class="btn btn-sm btn-outline">解除する</button></form></td></tr>
           {{- end}}
         </tbody>
       </table>
@@ -64,41 +100,5 @@
   {{- if not .Admin}}
   <p class="text-sm text-base-content/60 mb-6">あなたが作成・変更できるのは、このテナントのテナントユーザーだけです。テナント管理者のアカウントは、システム管理者が管理します。</p>
   {{- end}}
-
-  {{/* 招待のリンクは、押したばかりの作成のボタンのすぐ上に出す（一覧が長いと、画面の上の文は見えないため）。 */ -}}
-  {{template "invite-link" .InviteLink}}
-  <div class="card bg-base-100 shadow">
-    <div class="card-body">
-      <h2 class="card-title">作成</h2>
-      <form hx-post="/accounts" hx-target="#accounts" hx-swap="outerHTML" autocomplete="off">
-        <div class="grid gap-x-6 md:grid-cols-3">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">メールアドレス</legend>
-            <input name="email" type="email" value="{{.Form.Email}}" required maxlength="64" class="input w-full{{if .Form.Errors.email}} input-error{{end}}">
-            {{- if .Form.Errors.email}}{{template "field-error" .Form.Errors.email}}{{else}}<p class="label">{{if .Login}}ログインに使うメールアドレス{{else}}Cloudflare Access でログインするメールアドレス{{end}}</p>{{end}}
-          </fieldset>
-          {{- if .Admin}}
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">役割</legend>
-            <select name="role" class="select w-full{{if .Form.Errors.role}} select-error{{end}}">
-              {{- range .Roles}}
-              <option value="{{.}}"{{if eq (printf "%s" .) $.Form.Role}} selected{{end}}>{{.Label}}</option>
-              {{- end}}
-            </select>
-            {{template "field-error" .Form.Errors.role}}
-          </fieldset>
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">テナント</legend>
-            {{template "tenant-select" (dict "Value" .Form.Tenant "Tenants" .Tenants)}}
-            {{- if .Form.Errors.tenant}}{{template "field-error" .Form.Errors.tenant}}{{else}}<p class="label whitespace-normal">テナントユーザーとテナント管理者は必須。運用担当とシステム管理者は選ばない</p>{{end}}
-          </fieldset>
-          {{- end}}
-        </div>
-        {{- if not .Admin}}<p class="text-sm text-base-content/60 my-2">このテナントのテナントユーザーとして作成します。</p>{{end}}
-        <p class="text-sm text-base-content/60 my-2">メールアドレスは、英数字と . _ - と @ の 64 文字までです（+ などは使えません）。{{if .Login}}テナントユーザーとテナント管理者は、作成の後に出る招待のリンクを本人に渡してください（メールは送りません）。運用担当とシステム管理者は、Cloudflare Access のポリシーでもログインを許可してください。{{else}}作成した後に、Cloudflare Access のポリシーでもログインを許可してください。{{end}}</p>
-        <button type="submit" class="btn btn-primary">作成する</button>
-      </form>
-    </div>
-  </div>
 </div>
 {{- end}}

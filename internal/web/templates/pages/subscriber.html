@@ -31,7 +31,7 @@
           <tr><th>回線の外部の番号</th><td>
             <form hx-post="/subscribers/{{$e.IMSI}}/external" hx-target="#subscriber" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-center gap-2">
               <input name="external" value="{{$e.ExternalLineID}}" maxlength="100" class="input input-sm" aria-label="回線の外部の番号">
-              <button type="submit" class="btn btn-sm">保存する</button>
+              <button type="submit" class="btn btn-sm btn-outline">保存する</button>
               <span class="text-sm text-base-content/60">任意。課金レコードに入ります。</span>
             </form>
           </td></tr>
@@ -91,7 +91,7 @@
           {{- range .Sources}}<option value="{{.ID}}"{{if eq .ID $e.RadiusSourceID}} selected{{end}}>{{.ID}}（{{.Name}}）</option>{{end}}
           {{- if not .Sources}}<option value="{{$e.RadiusSourceID}}">{{$e.RadiusSourceID}}（登録簿を読めませんでした）</option>{{end}}
         </select>
-        <button type="submit" class="btn">変える</button>
+        <button type="submit" class="btn btn-outline">変える</button>
       </form>
       <p class="text-sm text-base-content/60">認証ベクターを取る先（aka-radius の取得先の登録簿）。次の認証から使います。</p>
     </div>
@@ -108,7 +108,7 @@
           <option value="" selected disabled>付け替え先を選んでください</option>
           {{- range .Tenants.List}}{{if ne .ID $e.TenantID}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}
         </select>
-        <button type="button" class="btn" command="show-modal" commandfor="dialog-move">付け替える</button>
+        <button type="button" class="btn btn-outline" command="show-modal" commandfor="dialog-move">付け替える</button>
       </form>
       <p class="text-sm text-base-content/60">radius 側があれば、ルールのテナントも新しいテナントに書き換えます（刻印のテナントと一致しないと認証されないため）。</p>
       {{template "confirm" (dict "ID" "dialog-move" "Title" "所属のテナントの付け替え" "Form" "move-form" "Label" "付け替える" "Class" "btn-primary"
@@ -165,14 +165,14 @@
           </tbody>
         </table>
       </div>
-      {{- if and $d.Perm.PolicyEdit (ne .State "terminated")}}<div><a class="btn btn-sm" href="/subscribers/{{$e.IMSI}}/policy">ルールを編集する</a></div>{{end}}
+      {{- if and $d.Perm.PolicyEdit (ne .State "terminated")}}<div><a class="btn btn-sm btn-outline" href="/subscribers/{{$e.IMSI}}/policy">ルールを編集する</a></div>{{end}}
       {{- end}}
     {{- end}}
 
     {{- if not $present}}
     <p class="text-base-content/60">{{if $e.Pending}}登録の結果が未確定です。{{else}}登録されていません。{{end}}</p>
-    {{- if and (eq $side "vecgen") $d.Perm.VecgenNew}}<div><a class="btn btn-sm" href="/subscribers/new?side=vecgen&imsi={{$e.IMSI}}">vecgen 側に登録する</a></div>{{end}}
-    {{- if and (eq $side "radius") $d.Perm.RadiusNew}}<div><a class="btn btn-sm" href="/subscribers/new?side=radius&imsi={{$e.IMSI}}">radius 側に登録する</a></div>{{end}}
+    {{- if and (eq $side "vecgen") $d.Perm.VecgenNew}}<div><a class="btn btn-sm btn-outline" href="/subscribers/new?side=vecgen&imsi={{$e.IMSI}}">vecgen 側に登録する</a></div>{{end}}
+    {{- if and (eq $side "radius") $d.Perm.RadiusNew}}<div><a class="btn btn-sm btn-outline" href="/subscribers/new?side=radius&imsi={{$e.IMSI}}">radius 側に登録する</a></div>{{end}}
     {{- else}}
     <div class="flex flex-wrap gap-2 mt-2">
       {{- if and $d.Perm.State (ne $state "terminated")}}
@@ -207,7 +207,7 @@
         <legend class="fieldset-legend">戻す理由（必須）</legend>
         <input name="reason" maxlength="500" class="input{{if index $d.Errors (printf "reinstate_%s" $side)}} input-error{{end}}" placeholder="例 誤って解約した">
       </fieldset>
-      <button type="submit" class="btn btn-sm">停止中に戻す</button>
+      <button type="submit" class="btn btn-sm btn-outline">停止中に戻す</button>
     </form>
     {{- else if eq $state "terminated"}}
     <p class="text-sm text-base-content/60">解約から戻せるのはシステム管理者だけです。</p>

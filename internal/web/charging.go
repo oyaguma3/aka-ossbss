@@ -185,7 +185,7 @@ func (h *Handler) renderCharging(w http.ResponseWriter, r *http.Request, status 
 		h.render(w, r, status, "charging", "課金レコード", d)
 		return
 	}
-	h.renderPart(w, r, status, "charging", "charging-table", "課金レコード", d)
+	h.renderPart(w, r, status, "charging", "charging-poll", "課金レコード", d)
 }
 
 // chargingStarted は裏の実行を始めた後の共通の処理。

@@ -5,7 +5,7 @@
     <h1 class="card-title">招待</h1>
     {{- if .Unusable}}
     <p role="alert">この招待は使えません。管理者に招待のやり直しを依頼してください。</p>
-    <div class="card-actions justify-end"><a href="/login" class="btn">ログインの画面へ</a></div>
+    <div class="card-actions justify-end"><a href="/login" class="btn btn-outline">ログインの画面へ</a></div>
     {{- else}}
     <p><strong>{{.Email}}</strong> さんへの招待です。</p>
     <p class="text-sm">「登録を始める」を押すと、ログインの方法（パスワードと、認証アプリの確認コード）を登録できます。押してから 30 分の内に登録を終えてください。この招待は 1 回だけ使えます（期限: {{datetime .ExpiresAt}}）。</p>

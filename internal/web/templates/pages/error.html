@@ -8,7 +8,7 @@
     <p role="alert">{{.Message}}</p>
     <div class="card-actions justify-end">
       {{- if and .Relogin $logout}}
-      <a href="{{$logout}}" class="btn">別のメールアドレスでログインし直す</a>
+      <a href="{{$logout}}" class="btn btn-outline">別のメールアドレスでログインし直す</a>
       {{- end}}
       {{- if .OutsideLink}}<a href="{{.OutsideLink}}" class="btn btn-primary">{{.OutsideLabel}}</a>{{end}}
       {{- /* 利用者を確かめられなかった画面（401・登録のない 403・503）では、トップへ戻っても同じ画面になるので出さない。 */}}

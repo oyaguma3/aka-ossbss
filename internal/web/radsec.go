@@ -353,6 +353,8 @@ func (h *Handler) edgeCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 type edgeData struct {
+	// Tab は開いているタブ（edgeTabOverview・edgeTabTenants・edgeTabRollouts。UI11）。
+	Tab        string
 	Edge       db.Edge
 	Form       edgeForm
 	Status     provisioner.DownstreamStatus
@@ -425,10 +427,17 @@ func rolloutItemLabel(state string) string {
 	return state
 }
 
+// エッジの詳細のタブ（UI11）。操作の結果は、その操作のあるタブを描く。
+const (
+	edgeTabOverview = "overview" // 状態、エッジにしかないテナント、設定の変更、削除
+	edgeTabTenants  = "tenants"  // 置いているテナント
+	edgeTabRollouts = "rollouts" // ひな形と反映し直し
+)
+
 // rolloutLimit はエッジの詳細に出す反映し直しの数。
 const rolloutLimit = 5
 
-func (h *Handler) renderEdge(w http.ResponseWriter, r *http.Request, id string, status int, mutate func(*edgeData)) {
+func (h *Handler) renderEdge(w http.ResponseWriter, r *http.Request, id, tab string, status int, mutate func(*edgeData)) {
 	ctx, cancel := dbContext(r)
 	defer cancel()
 	e, err := h.radsec.EdgeByID(ctx, id)
@@ -450,7 +459,7 @@ func (h *Handler) renderEdge(w http.ResponseWriter, r *http.Request, id string, 
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	d := edgeData{Edge: e, Form: formOfEdge(e), CanManage: can(r, authz.EdgeManage), CanOperate: can(r, authz.EdgeOperate)}
+	d := edgeData{Tab: tab, Edge: e, Form: formOfEdge(e), CanManage: can(r, authz.EdgeManage), CanOperate: can(r, authz.EdgeOperate)}
 	var back []edgeTenantRow
 	for _, p := range ps {
 		row := edgeTenantRow{Placement: p, TenantName: t.Name(p.TenantID), Failed: applyFailed(p.ApplyResult)}
@@ -490,7 +499,17 @@ func (h *Handler) edge(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOp(w, r, authz.EdgeView) {
 		return
 	}
-	h.renderEdge(w, r, r.PathValue("id"), http.StatusOK, nil)
+	h.renderEdge(w, r, r.PathValue("id"), edgeTabOverview, http.StatusOK, nil)
+}
+
+// edgeTab はエッジの詳細の、概要のほかのタブ（置いているテナント、ひな形と反映し直し）。
+func (h *Handler) edgeTab(tab string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !h.requireOp(w, r, authz.EdgeView) {
+			return
+		}
+		h.renderEdge(w, r, r.PathValue("id"), tab, http.StatusOK, nil)
+	}
 }
 
 func (h *Handler) edgeUpdate(w http.ResponseWriter, r *http.Request) {
@@ -505,7 +524,7 @@ func (h *Handler) edgeUpdate(w http.ResponseWriter, r *http.Request) {
 	f := readEdgeForm(r, false)
 	f.ID = id
 	if len(f.Errors) > 0 {
-		h.renderEdge(w, r, id, http.StatusBadRequest, func(d *edgeData) { d.Form = f })
+		h.renderEdge(w, r, id, edgeTabOverview, http.StatusBadRequest, func(d *edgeData) { d.Form = f })
 		return
 	}
 	ctx, cancel := dbContext(r)
@@ -516,7 +535,7 @@ func (h *Handler) edgeUpdate(w http.ResponseWriter, r *http.Request) {
 		h.renderErrorLink(w, r, http.StatusNotFound, "エッジが見つかりません。", "/edges", "エッジの一覧へ")
 		return
 	case errors.Is(err, db.ErrCapacity):
-		h.renderEdge(w, r, id, http.StatusConflict, func(d *edgeData) {
+		h.renderEdge(w, r, id, edgeTabOverview, http.StatusConflict, func(d *edgeData) {
 			f.Errors["capacity"] = fmt.Sprintf("今の配置の数（%d）より小さくできません。", d.Edge.Placements)
 			d.Form = f
 		})
@@ -534,7 +553,7 @@ func (h *Handler) edgeUpdate(w http.ResponseWriter, r *http.Request) {
 	if before.PublicAddr != f.PublicAddr {
 		msg += "公開のアドレスを変えたら、DNS の A レコードも書き換えてください。"
 	}
-	h.renderEdge(w, r, id, http.StatusOK, func(d *edgeData) { d.Message = msg })
+	h.renderEdge(w, r, id, edgeTabOverview, http.StatusOK, func(d *edgeData) { d.Message = msg })
 }
 
 func (h *Handler) edgeDelete(w http.ResponseWriter, r *http.Request) {
@@ -550,7 +569,7 @@ func (h *Handler) edgeDelete(w http.ResponseWriter, r *http.Request) {
 		h.renderErrorLink(w, r, http.StatusNotFound, "エッジが見つかりません。", "/edges", "エッジの一覧へ")
 		return
 	case errors.Is(err, db.ErrInUse):
-		h.renderEdge(w, r, id, http.StatusConflict, func(d *edgeData) {
+		h.renderEdge(w, r, id, edgeTabOverview, http.StatusConflict, func(d *edgeData) {
 			d.Error = "このエッジにテナントの配置が残っているので消せません（消している途中の配置を含みます）。先に配置を外してください。"
 		})
 		return
@@ -679,7 +698,7 @@ func (h *Handler) edgeRolloutCreate(w http.ResponseWriter, r *http.Request) {
 	edge := r.PathValue("id")
 	mode := r.PostFormValue("mode")
 	if mode != provisioner.TemplateLatest && mode != provisioner.TemplatePrevious {
-		h.renderEdge(w, r, edge, http.StatusUnprocessableEntity, func(d *edgeData) { d.Error = "反映し直しの種類が正しくありません。" })
+		h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusUnprocessableEntity, func(d *edgeData) { d.Error = "反映し直しの種類が正しくありません。" })
 		return
 	}
 	ctx, cancel := dbContext(r)
@@ -702,14 +721,14 @@ func (h *Handler) edgeRolloutCreate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if mode == provisioner.TemplatePrevious && !ps[i].CanRollback {
-			h.renderEdge(w, r, edge, http.StatusUnprocessableEntity, func(d *edgeData) {
+			h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusUnprocessableEntity, func(d *edgeData) {
 				d.Error = "前の形に戻せないテナントが入っています（" + formatID(ps[i].TenantID) + "）。前の形に戻せるテナントだけを選んでください。"
 			})
 			return
 		}
 		// 今の形のテナントに今の形を送っても、エッジは作り直さず普段の反映になるだけなので、意味のない反映を並べないよう断る（U6-14）。
 		if mode == provisioner.TemplateLatest && !ps[i].TemplateStale() {
-			h.renderEdge(w, r, edge, http.StatusUnprocessableEntity, func(d *edgeData) {
+			h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusUnprocessableEntity, func(d *edgeData) {
 				d.Error = "今の形のテナントが入っています（" + formatID(ps[i].TenantID) + "）。今の形で反映し直すときは、古いテナントだけを選んでください。"
 			})
 			return
@@ -718,13 +737,13 @@ func (h *Handler) edgeRolloutCreate(w http.ResponseWriter, r *http.Request) {
 		tenants = append(tenants, ps[i].TenantID)
 	}
 	if len(items) == 0 {
-		h.renderEdge(w, r, edge, http.StatusUnprocessableEntity, func(d *edgeData) { d.Error = "テナントを選んでください。" })
+		h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusUnprocessableEntity, func(d *edgeData) { d.Error = "テナントを選んでください。" })
 		return
 	}
 	ro, err := h.radsec.CreateRollout(ctx, edge, mode, userFrom(r.Context()).Email, items)
 	switch {
 	case errors.Is(err, db.ErrRolloutActive):
-		h.renderEdge(w, r, edge, http.StatusConflict, func(d *edgeData) {
+		h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusConflict, func(d *edgeData) {
 			d.Error = "このエッジには動いている・止まっている反映し直しがあります。終わるか、取り消してから始めてください。"
 		})
 		return
@@ -733,7 +752,7 @@ func (h *Handler) edgeRolloutCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.record(r, audit.ActionRolloutStart, edge, authz.NoTenant, map[string]any{"edge": edge, "rollout": ro.ID, "mode": mode, "tenants": tenants})
-	h.renderEdge(w, r, edge, http.StatusOK, func(d *edgeData) {
+	h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusOK, func(d *edgeData) {
 		d.Message = fmt.Sprintf("反映し直しを始めました（%d 件。1 件ずつ進め、1 件でも失敗したら止まります）。", len(items))
 	})
 }
@@ -761,7 +780,7 @@ func (h *Handler) edgeRolloutAct(act string) http.HandlerFunc {
 		}
 		switch {
 		case errors.Is(err, db.ErrNotFound):
-			h.renderEdge(w, r, edge, http.StatusConflict, func(d *edgeData) {
+			h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusConflict, func(d *edgeData) {
 				d.Error = "その反映し直しはもう続けられません（終わったか、取り消されたか、止まっていません）。"
 			})
 			return
@@ -770,13 +789,15 @@ func (h *Handler) edgeRolloutAct(act string) http.HandlerFunc {
 			return
 		}
 		h.record(r, action, edge, authz.NoTenant, map[string]any{"edge": edge, "rollout": id})
-		h.renderEdge(w, r, edge, http.StatusOK, func(d *edgeData) { d.Message = msg })
+		h.renderEdge(w, r, edge, edgeTabRollouts, http.StatusOK, func(d *edgeData) { d.Message = msg })
 	}
 }
 
 // ---- 全テナントの状態 ----
 
 type radsecListData struct {
+	// Tab は開いているタブ（空はテナントの一覧、"dns" は DNS に登録するレコード。UI10）。
+	Tab    string
 	Rows   []radsecRow
 	Domain string
 	// EdgeRecords はエッジの A レコード、SlotRecords はスロットの CNAME（全テナント）。
@@ -789,7 +810,12 @@ type radsecRow struct {
 	State radsecState
 }
 
-func (h *Handler) radsecList(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) radsecList(w http.ResponseWriter, r *http.Request) { h.renderRadsecList(w, r, "") }
+
+// radsecDNS は DNS に登録するレコードのタブ。
+func (h *Handler) radsecDNS(w http.ResponseWriter, r *http.Request) { h.renderRadsecList(w, r, "dns") }
+
+func (h *Handler) renderRadsecList(w http.ResponseWriter, r *http.Request, tab string) {
 	if !h.requireOp(w, r, authz.RadsecConfig) {
 		return
 	}
@@ -804,7 +830,7 @@ func (h *Handler) radsecList(w http.ResponseWriter, r *http.Request) {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	d := radsecListData{}
+	d := radsecListData{Tab: tab}
 	if st, ok := h.radsecStatus(r); ok {
 		d.Domain = dnsDomain(st)
 	}

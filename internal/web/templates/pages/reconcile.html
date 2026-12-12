@@ -32,10 +32,10 @@
 
 {{- if .Counts}}
 <div class="flex flex-wrap items-center gap-2 mb-3">
-  <a class="btn btn-sm{{if and (not .Kind) (not .Status)}} btn-active{{end}}" href="{{.FilterURL "" ""}}">すべて</a>
-  <a class="btn btn-sm{{if eq .Status "pending"}} btn-active{{end}}" href="{{.FilterURL "" "pending"}}">対応待ち（{{.Pending}}）</a>
+  <a class="btn btn-sm btn-outline{{if and (not .Kind) (not .Status)}} btn-active{{end}}" href="{{.FilterURL "" ""}}">すべて</a>
+  <a class="btn btn-sm btn-outline{{if eq .Status "pending"}} btn-active{{end}}" href="{{.FilterURL "" "pending"}}">対応待ち（{{.Pending}}）</a>
   {{- range .Counts}}
-  <a class="btn btn-sm{{if and (eq $.Data.Kind .Kind) (eq $.Data.Status .Status)}} btn-active{{end}}" href="{{$.Data.FilterURL .Kind .Status}}">{{findingKind .Kind}}・{{findingStatus .Status}}（{{.Count}}）</a>
+  <a class="btn btn-sm btn-outline{{if and (eq $.Data.Kind .Kind) (eq $.Data.Status .Status)}} btn-active{{end}}" href="{{$.Data.FilterURL .Kind .Status}}">{{findingKind .Kind}}・{{findingStatus .Status}}（{{.Count}}）</a>
   {{- end}}
 </div>
 {{- if gt .Run.FindingsTotal .Stored}}
@@ -64,7 +64,7 @@
       </tbody>
     </table>
   </div>
-  {{- with .NextURL}}<p class="mb-4"><a class="btn btn-sm" href="{{.}}">次のページ</a></p>{{end}}
+  {{- with .NextURL}}<p class="mb-4"><a class="btn btn-sm btn-outline" href="{{.}}">次のページ</a></p>{{end}}
   {{- if .HasActions}}
   <div class="card bg-base-100 shadow">
     <div class="card-body">
@@ -96,7 +96,7 @@
       <h3 class="text-lg font-bold">下流から削除します</h3>
       <p class="py-4">選んだ側の加入者を下流から物理削除します。利用中（Active）のものは止めてから消します。元に戻せません。</p>
       <div class="modal-action">
-        <button type="button" class="btn" command="close" commandfor="dialog-reconcile-delete">やめる</button>
+        <button type="button" class="btn btn-outline" command="close" commandfor="dialog-reconcile-delete">やめる</button>
         <button type="submit" name="op" value="delete" class="btn btn-error">削除する</button>
       </div>
     </div>

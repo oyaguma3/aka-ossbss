@@ -4,8 +4,8 @@
   <h1 class="text-2xl font-bold">加入者 <span class="text-base font-normal text-base-content/60">{{.Total}} 件</span></h1>
   <div class="flex gap-2">
     {{- if .CanVecgenNew}}<a href="/subscribers/new?side=vecgen" class="btn btn-primary">vecgen 側の登録</a>{{end}}
-    {{- if .CanRadiusNew}}<a href="/subscribers/new?side=radius" class="btn{{if not .CanVecgenNew}} btn-primary{{end}}">radius 側の登録</a>{{end}}
-    {{- with .BulkURL}}<a href="{{.}}" class="btn">テナント全員の一括変更</a>{{end}}
+    {{- if .CanRadiusNew}}<a href="/subscribers/new?side=radius" class="btn btn-primary">radius 側の登録</a>{{end}}
+    {{- with .BulkURL}}<a href="{{.}}" class="btn btn-outline">テナント全員の一括変更</a>{{end}}
   </div>
 </div>
 {{template "alerts" (dict "Error" .Error)}}
@@ -47,7 +47,7 @@
     <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="check" value="1" class="checkbox checkbox-sm"{{if .Query.CheckNeeded}} checked{{end}}>結果未確定だけ</label>
     <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="deleted" value="1" class="checkbox checkbox-sm"{{if .Query.Deleted}} checked{{end}}>削除済みだけ</label>
   </div>
-  <button type="submit" class="btn">検索</button>
+  <button type="submit" class="btn btn-outline">検索</button>
   <a class="btn btn-ghost" href="/subscribers">条件を消す</a>
 </form>
 
@@ -90,8 +90,8 @@
 </div>
 
 <div class="flex flex-wrap gap-2 mt-4">
-  {{- if .Cursor}}<a class="btn btn-sm" href="{{.Query.URL ""}}">先頭へ</a>{{end}}
-  {{- if .Next}}<a class="btn btn-sm" href="{{.Query.URL .Next}}">次のページ</a>{{end}}
+  {{- if .Cursor}}<a class="btn btn-sm btn-outline" href="{{.Query.URL ""}}">先頭へ</a>{{end}}
+  {{- if .Next}}<a class="btn btn-sm btn-outline" href="{{.Query.URL .Next}}">次のページ</a>{{end}}
 </div>
 <p class="text-sm text-base-content/60 mt-4">
   一覧と件数は台帳（aka-ossbss が下流の成功のたびに書く写し）から出し、{{if .Staff}}AMF・SQN と{{end}}ルールの件数はそのページの分だけを下流から読みます。

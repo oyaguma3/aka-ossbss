@@ -82,18 +82,18 @@
             <td class="flex flex-wrap gap-1">
               {{- if not .Removing}}
               {{- if $.CanOperate}}
-              <a class="btn btn-xs" href="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/logs">ログ</a>
-              <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/restart" hx-target="#tenant-radsec" hx-swap="outerHTML" hx-confirm="エッジ {{.EdgeID}} のコンテナを再起動します。このテナントの AP の接続がいったん切れます。"><button class="btn btn-xs">再起動</button></form>
+              <a class="btn btn-xs btn-outline" href="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/logs">ログ</a>
+              <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/restart" hx-target="#tenant-radsec" hx-swap="outerHTML" hx-confirm="エッジ {{.EdgeID}} のコンテナを再起動します。このテナントの AP の接続がいったん切れます。"><button class="btn btn-xs btn-outline">再起動</button></form>
               {{- end}}
               {{- if $.CanConfig}}
               {{- if .Replaces}}
               <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/move-finish" hx-target="#tenant-radsec" hx-swap="outerHTML" hx-confirm="DNS を書き換え、AP が移り終わりましたか？古いエッジからテナントを消します。"><button class="btn btn-xs btn-primary">移動を完了</button></form>
-              <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/move-cancel" hx-target="#tenant-radsec" hx-swap="outerHTML" hx-confirm="移動をやめて、新しいエッジからテナントを消します。"><button class="btn btn-xs">移動をやめる</button></form>
+              <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/move-cancel" hx-target="#tenant-radsec" hx-swap="outerHTML" hx-confirm="移動をやめて、新しいエッジからテナントを消します。"><button class="btn btn-xs btn-outline">移動をやめる</button></form>
               {{- else if not .MovedBy}}
               <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/remove" hx-target="#tenant-radsec" hx-swap="outerHTML" hx-confirm="スロット {{.Slot}} の配置を外し、エッジからテナントを消します。"><button class="btn btn-xs btn-error btn-outline">外す</button></form>
               <form hx-post="/tenants/{{$.Tenant.ID}}/radsec/placements/{{.ID}}/move" hx-target="#tenant-radsec" hx-swap="outerHTML" class="join">
                 <select name="edge" class="select select-xs join-item" aria-label="移動先のエッジ">{{$cur := .EdgeID}}{{range $.Edges}}{{if ne .ID $cur}}<option value="{{.ID}}">{{.ID}}（{{.Placements}}/{{.Capacity}}）</option>{{end}}{{end}}</select>
-                <button class="btn btn-xs join-item">移動</button>
+                <button class="btn btn-xs btn-outline join-item">移動</button>
               </form>
               {{- end}}
               {{- end}}
@@ -122,7 +122,7 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body overflow-x-auto">
       <h2 class="card-title">DNS に登録するレコード</h2>
-      <p class="text-sm text-base-content/60">登録は人が行います。AP はこの名前でエッジにつなぎます。エッジの名前の A レコードは<a class="link" href="/radsec">全テナントの画面</a>にあります。</p>
+      <p class="text-sm text-base-content/60">登録は人が行います。AP はこの名前でエッジにつなぎます。エッジの名前の A レコードは、RadSec の<a class="link" href="/radsec/dns">「DNS に登録するレコード」のタブ</a>にあります。</p>
       <table class="table table-sm font-mono">
         <thead><tr><th>名前</th><th>種類</th><th>値</th><th></th></tr></thead>
         <tbody>{{range .Records}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td><td class="font-sans text-sm">{{.Note}}</td></tr>{{end}}</tbody>

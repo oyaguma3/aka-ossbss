@@ -450,7 +450,10 @@ func TestRadsecPermissions(t *testing.T) {
 	for _, c := range []row{
 		{"GET", "/edges", no, no, ok, ok},
 		{"GET", "/edges/edge-01", no, no, ok, ok},
+		{"GET", "/edges/edge-01/tenants", no, no, ok, ok},
+		{"GET", "/edges/edge-01/rollouts", no, no, ok, ok},
 		{"GET", "/radsec", no, no, ok, ok},
+		{"GET", "/radsec/dns", no, no, ok, ok},
 		{"GET", "/tenants/10/radsec", ok, ok, ok, ok},
 		{"GET", "/tenants/20/radsec", nf, nf, ok, ok},
 		{"GET", "/tenants/10/aps", ok, ok, ok, ok},
@@ -601,7 +604,12 @@ func TestRadsecPlacementAndDNS(t *testing.T) {
 	wantStatus(t, "capacity", w.Code, 409, w.Body.String())
 	mustContain(t, w.Body.String(), "容量を超えます")
 	// 全テナントの画面の DNS のレコード。
+	// テナントのタブには DNS のレコードを出さず、DNS のタブにはテナントの一覧を出さない（UI10）。
 	body = get(h, "/radsec").Body.String()
+	mustContain(t, body, `href="/radsec/dns"`, `href="/tenants/10/radsec"`)
+	mustNotContain(t, body, "CNAME")
+	body = get(h, "/radsec/dns").Body.String()
+	mustNotContain(t, body, `href="/tenants/10/radsec"`)
 	mustContain(t, body, "edge-01.radsec.example.net", ">A<", "203.0.113.1", "primary.acme.radsec.example.net", "CNAME")
 	// 移動: 反映するまで完了できない。向け先の行は新しいエッジになる。
 	pid := e.rs.places[0].ID
@@ -1106,7 +1114,14 @@ func TestEdgeRollout(t *testing.T) {
 		{ID: 3, TenantID: 30, EdgeID: "edge-01", Slot: "secondary", TemplateCurrent: yes, ConfigCurrent: yes},
 	}
 	c := e.as("c@example.com")
-	body := get(c, "/edges/edge-01").Body.String()
+	// タブ（UI11）: 概要には古いテナントの数だけを出し、反映し直しの表は出さない。置いているテナントは別のタブ。
+	overview := get(c, "/edges/edge-01").Body.String()
+	mustContain(t, overview, `href="/edges/edge-01/tenants"`, `href="/edges/edge-01/rollouts"`, "古いテナント 2", "エッジにしかないテナント")
+	mustNotContain(t, overview, `name="placement"`, "<h2 class=\"card-title\">置いているテナント</h2>")
+	placed := get(c, "/edges/edge-01/tenants").Body.String()
+	mustContain(t, placed, "<h2 class=\"card-title\">置いているテナント</h2>", `href="/tenants/10/radsec"`)
+	mustNotContain(t, placed, `name="placement"`, "エッジにしかないテナント")
+	body := get(c, "/edges/edge-01/rollouts").Body.String()
 	mustContain(t, body, "古いテナント 2", `name="placement" value="1"`, `name="placement" value="2"`, "選んだテナントを今の形で反映し直す")
 	mustNotContain(t, body, `name="placement" value="3"`)
 	// 今の形で前の形に戻せるテナントも、古いテナントの後に出す（U6-14）。数えるのは古いテナントだけ。
@@ -1140,7 +1155,7 @@ func TestEdgeRollout(t *testing.T) {
 	}
 	// 止まったら続けられ、取り消せる。
 	e.rs.rollouts[0].State, e.rs.rollouts[0].StopReason = db.RolloutStopped, "ヘルスチェックに失敗しました"
-	mustContain(t, get(c, "/edges/edge-01").Body.String(), "止まりました", "ヘルスチェックに失敗しました", "続ける")
+	mustContain(t, get(c, "/edges/edge-01/rollouts").Body.String(), "止まりました", "ヘルスチェックに失敗しました", "続ける")
 	// ダッシュボードにも出す。
 	mustContain(t, get(c, "/").Body.String(), "反映し直しが止まったエッジ", "古いテナントのあるエッジ", "（2）")
 	if w := post(c, "/edges/edge-01/rollouts/1/resume", url.Values{}); w.Code != 200 || e.rs.rollouts[0].State != db.RolloutRunning {
@@ -1177,7 +1192,7 @@ func TestEdgeRollback(t *testing.T) {
 		{ID: 3, TenantID: 10, EdgeID: "edge-01", Slot: "secondary", TemplateCurrent: yes, CanRollback: true, DeletedAt: time.Now()},
 	}
 	c := e.as("c@example.com")
-	body := get(c, "/edges/edge-01").Body.String()
+	body := get(c, "/edges/edge-01/rollouts").Body.String()
 	mustContain(t, body, "古いテナントはありません", `name="placement" value="1"`, "戻せる", "選んだテナントを前の形に戻す")
 	// 戻せないテナント・外している配置は出さず、古いテナントがなければ今の形のボタンも出さない。
 	mustNotContain(t, body, "古いテナント 1", `name="placement" value="2"`, `name="placement" value="3"`, "選んだテナントを今の形で反映し直す")
@@ -1193,7 +1208,7 @@ func TestEdgeRollback(t *testing.T) {
 	// 戻せるテナントもなければ、表を出さない。
 	e.rs.places[0].CanRollback = false
 	e.rs.rollouts = nil
-	body = get(c, "/edges/edge-01").Body.String()
+	body = get(c, "/edges/edge-01/rollouts").Body.String()
 	mustContain(t, body, "古いテナントも、前の形に戻せるテナントもありません")
 	mustNotContain(t, body, `name="placement"`)
 }

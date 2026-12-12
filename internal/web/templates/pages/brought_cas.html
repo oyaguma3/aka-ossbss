@@ -27,7 +27,7 @@
                 <summary class="cursor-pointer text-sm">操作</summary>
                 <div class="flex flex-wrap gap-2 my-2">
                   {{- if and .Known (or (eq .CA.CRLSource "url") (eq .CA.CRLSource "meraki"))}}
-                  <form hx-post="/tenants/{{$.Tenant.ID}}/brought-cas/{{.CAID}}/refresh" hx-target="#brought" hx-swap="outerHTML"><button class="btn btn-xs">CRL を取り直す</button></form>
+                  <form hx-post="/tenants/{{$.Tenant.ID}}/brought-cas/{{.CAID}}/refresh" hx-target="#brought" hx-swap="outerHTML"><button class="btn btn-xs btn-outline">CRL を取り直す</button></form>
                   {{- end}}
                   <form hx-post="/tenants/{{$.Tenant.ID}}/brought-cas/{{.CAID}}/remove" hx-target="#brought" hx-swap="outerHTML" hx-confirm="この CA をテナントから外します。業者の AP はつながらなくなります。各エッジに順に反映し、外し終えたら radsec-ca で止めます。"><button class="btn btn-xs btn-error btn-outline">外す</button></form>
                 </div>
@@ -35,12 +35,12 @@
                 <form hx-post="/tenants/{{$.Tenant.ID}}/brought-cas/{{.CAID}}/crl" hx-target="#brought" hx-swap="outerHTML" autocomplete="off" class="mb-2">
                   <fieldset class="fieldset"><legend class="fieldset-legend">CRL を置く（PEM）</legend>
                     <textarea name="crlPem" rows="3" class="textarea font-mono w-full"></textarea></fieldset>
-                  <button class="btn btn-xs mt-1">置く</button>
+                  <button class="btn btn-xs btn-outline mt-1">置く</button>
                 </form>
                 {{- end}}
                 <form hx-post="/tenants/{{$.Tenant.ID}}/brought-cas/{{.CAID}}/source" hx-target="#brought" hx-swap="outerHTML" autocomplete="off">
                   {{template "crl-source-fields" (dict "Source" "" "URL" "" "OrgID" "" "CRLPEM" "" "MatchAttr" "" "MatchPattern" "" "Errors" nil "NoCRL" false "NoCRLMark" true "Attrs" $.MatchAttrs)}}
-                  <button class="btn btn-xs mt-1">取得先を変える</button>
+                  <button class="btn btn-xs btn-outline mt-1">取得先を変える</button>
                 </form>
               </details>
             </td>

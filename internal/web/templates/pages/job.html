@@ -90,7 +90,7 @@
       </fieldset>
       <div class="flex flex-wrap gap-2 mt-2">
         <button type="submit" name="choice" value="include" class="btn btn-primary">承認して含める</button>
-        <button type="submit" name="choice" value="exclude" class="btn">除いて進める</button>
+        <button type="submit" name="choice" value="exclude" class="btn btn-outline">除いて進める</button>
       </div>
       {{- else}}
       <button type="button" class="btn btn-primary mt-2" command="show-modal" commandfor="job-confirm-dialog">投入する</button>
@@ -178,7 +178,7 @@
   {{- if .Rows}}
   <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
     <h2 class="font-semibold">{{if .Job.TenantJob}}失敗・スキップ・未処理の加入者{{else}}成功以外の行{{end}}{{if .MoreRows}}（最初の {{len .Rows}} 行）{{end}}</h2>
-    <a class="btn btn-sm" href="/jobs/{{.Job.ID}}/rows.csv">CSV で取り出す</a>
+    <a class="btn btn-sm btn-outline" href="/jobs/{{.Job.ID}}/rows.csv">CSV で取り出す</a>
   </div>
   <div class="overflow-x-auto bg-base-100 rounded-box shadow">
     <table class="table table-sm">

@@ -7,8 +7,7 @@
 </div>
 <p class="text-sm text-base-content/60 mb-4">台帳と下流（aka-vecgen・aka-radius）を突き合わせ、下流に合わせて台帳を直します。台帳にない IMSI はシステム管理者が決めます。</p>
 {{template "alerts" (dict "Error" .Data.Error)}}
-{{template "reconcile-table" .Data}}
-<h2 class="text-lg font-semibold mt-6 mb-2">定期処理</h2>
+<h2 class="text-lg font-semibold mb-2">定期処理</h2>
 <div class="overflow-x-auto bg-base-100 rounded-box shadow">
   <table class="table table-sm">
     <thead><tr><th>処理</th><th>最後の記録</th><th>結果</th><th>内容</th></tr></thead>
@@ -27,6 +26,8 @@
   </table>
 </div>
 <p class="text-sm text-base-content/60 mt-2">間隔の短い処理は、何かしたときと失敗のときだけ記録します。</p>
+<h2 class="text-lg font-semibold mt-6 mb-2">実行の履歴</h2>
+{{template "reconcile-table" .Data}}
 {{- end}}
 
 {{/* 実行中は 2 秒ごとに読み込み直す。 */}}

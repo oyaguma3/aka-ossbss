@@ -33,9 +33,9 @@
             <td>{{if .Valid}}<span class="badge badge-success badge-sm badge-outline">有効</span>{{else}}<span class="badge badge-sm">失効（{{.RevokeReason}}）</span>{{end}}</td>
             {{- if $.CanManage}}
             <td class="flex flex-wrap gap-1">
-              <a class="btn btn-xs" href="/tenants/{{$.Tenant.ID}}/aps/{{$.AP.ID}}/certs/{{.Serial}}/pem">証明書</a>
+              <a class="btn btn-xs btn-outline" href="/tenants/{{$.Tenant.ID}}/aps/{{$.AP.ID}}/certs/{{.Serial}}/pem">証明書</a>
               {{- if .Valid}}
-              <form hx-post="/tenants/{{$.Tenant.ID}}/aps/{{$.AP.ID}}/certs/{{.Serial}}/revoke" hx-target="#ap" hx-swap="outerHTML" hx-confirm="AP に新しい証明書を入れ替えましたか？この証明書を失効させます。"><input type="hidden" name="reason" value="superseded"><button class="btn btn-xs">入れ替えた後の失効</button></form>
+              <form hx-post="/tenants/{{$.Tenant.ID}}/aps/{{$.AP.ID}}/certs/{{.Serial}}/revoke" hx-target="#ap" hx-swap="outerHTML" hx-confirm="AP に新しい証明書を入れ替えましたか？この証明書を失効させます。"><input type="hidden" name="reason" value="superseded"><button class="btn btn-xs btn-outline">入れ替えた後の失効</button></form>
               <form hx-post="/tenants/{{$.Tenant.ID}}/aps/{{$.AP.ID}}/certs/{{.Serial}}/revoke" hx-target="#ap" hx-swap="outerHTML" hx-confirm="鍵が漏れた証明書として失効させます。"><input type="hidden" name="reason" value="keyCompromise"><button class="btn btn-xs btn-error btn-outline">鍵の漏えい</button></form>
               {{- end}}
             </td>
@@ -56,7 +56,7 @@
           <tr><th class="w-48">RadSec サーバー</th><td>{{template "slot-endpoints" (dict "Endpoints" .Endpoints "Domain" .Domain)}}</td></tr>
           <tr><th>ポート</th><td class="font-mono">{{.Radsec.Port}}</td></tr>
           <tr><th>シークレット</th><td class="font-mono">radsec</td></tr>
-          {{- if .CanManage}}<tr><th>サーバーCA の証明書</th><td><a class="btn btn-xs" href="/tenants/{{.Tenant.ID}}/radsec/server-ca.pem">取り出す</a></td></tr>{{end}}
+          {{- if .CanManage}}<tr><th>サーバーCA の証明書</th><td><a class="btn btn-xs btn-outline" href="/tenants/{{.Tenant.ID}}/radsec/server-ca.pem">取り出す</a></td></tr>{{end}}
           <tr><th>クライアント証明書</th><td>上の表の「証明書」と、顧客の手元の鍵</td></tr>
         </tbody>
       </table>
