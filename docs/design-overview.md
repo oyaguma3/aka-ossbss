@@ -81,7 +81,7 @@ v1.1.0 では入口を 2 つに分ける（§5.2）。
 
 ## 4. 技術方針
 
-- もとの実装の方針を引き継ぐ。Go 1.27.4、標準ライブラリを優先、外部依存は `github.com/jackc/pgx/v5`。画面は Go + htmx + daisyUI（JavaScript は書かない）。
+- もとの実装の方針を引き継ぐ。Go 1.27.5、標準ライブラリを優先、外部依存は `github.com/jackc/pgx/v5`。画面は Go + htmx + daisyUI（JavaScript は書かない）。
 - v1.1.0 のログインの内蔵（§5.2〜§5.10）で足すもの: パスキーに `github.com/go-webauthn/webauthn`（版をパッチまで固定）、パスワードのハッシュに `golang.org/x/crypto/argon2`、パスワードの正規化に `golang.org/x/text/unicode/norm`（どちらも今は間接の依存）、確認コードの QR コードを作る `rsc.io/qr`（v0.2.0。BSD-3-Clause で、標準ライブラリだけに依存することを確かめた）。ブラウザーの通しの試験は、本体の依存を増やさないよう別のモジュール `e2e/`（`github.com/chromedp/chromedp`）に置く。確認コード（TOTP）は標準ライブラリで自前に書く。パスキーはブラウザーの API（`navigator.credentials`）を呼ぶので、そのための JavaScript を 1 ファイルだけ同梱する（「JavaScript は書かない」の例外。CSP は変えない）。
 - 課金レコードの PGP の暗号化のために `github.com/ProtonMail/go-crypto` を足す（`charging-records.md` §8.3）。
 - module パスは `github.com/oyaguma3/aka-ossbss`、コマンド名は `aka-ossbss`、環境変数の接頭辞はもとの `OSSBSS_` のまま（§20 の F1）。

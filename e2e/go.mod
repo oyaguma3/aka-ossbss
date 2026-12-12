@@ -1,6 +1,6 @@
 module github.com/oyaguma3/aka-ossbss/e2e
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/chromedp/cdproto v0.160.1
