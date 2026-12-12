@@ -420,7 +420,7 @@ func formSide(r *http.Request) (db.Side, bool) {
 func (h *Handler) sideResult(r *http.Request, side db.Side, o ledger.Outcome, err error, what, ok string) (msg string, failed bool) {
 	switch {
 	case err != nil:
-		return sideLabel(side) + "の" + what + "は済みましたが、台帳を書けませんでした（結果を確かめる印を付けました）。", true
+		return sideLabel(side) + "の" + what + "は済みましたが、台帳を書けませんでした（結果未確定として記録しました）。", true
 	case o.Refused != "":
 		return o.Refused, true
 	case o.Unknown:

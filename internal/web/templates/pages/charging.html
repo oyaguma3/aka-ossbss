@@ -11,17 +11,17 @@
   </div>
   {{- end}}
 </div>
-<p class="text-sm text-base-content/60 mb-4">月次のまとめ（CSV と manifest の ZIP を PGP で暗号化したファイル）です。締めは翌月 1 日の 6 時で、利用の集計は毎日取り込みます。</p>
+<p class="text-sm text-base-content/60 mb-4">月次のまとめ（CSV と manifest の ZIP を PGP で暗号化したファイル）です。締めは翌月 1 日の 6 時で、利用集計は毎日取り込みます。</p>
 {{template "alerts" (dict "Message" .Data.Message "Error" .Data.Error)}}
 {{template "charging-table" .Data}}
 
-<h2 class="text-lg font-semibold mt-6 mb-2">PGP の公開鍵</h2>
+<h2 class="text-lg font-semibold mt-6 mb-2">ファイル暗号化用 PGP 公開鍵</h2>
 <div class="card bg-base-100 shadow mb-6">
   <div class="card-body">
     {{- with .Data.Key.Key}}
     <table class="table table-sm">
       <tbody>
-        <tr><th class="w-48">今の鍵のフィンガープリント</th><td class="font-mono break-all">{{.Fingerprint}}</td></tr>
+        <tr><th class="w-48">現行鍵のフィンガープリント</th><td class="font-mono break-all">{{.Fingerprint}}</td></tr>
         <tr><th>種類</th><td>{{.Algorithm}}</td></tr>
         <tr><th>期限</th><td>{{if .ExpiresAt.IsZero}}なし{{else}}{{datetime .ExpiresAt}}{{end}}{{if $.Data.Key.Expired}} <span class="badge badge-error badge-sm">期限切れ</span>{{end}}</td></tr>
         <tr><th>登録</th><td>{{datetime .CreatedAt}}（{{.CreatedBy}}）</td></tr>
@@ -37,7 +37,7 @@
         <textarea name="armored" rows="6" required class="textarea w-full font-mono text-xs" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----">{{.Data.Armored}}</textarea>
       </fieldset>
       <button type="submit" class="btn btn-primary btn-sm mt-2">登録する</button>
-      <p class="text-sm text-base-content/60 mt-2">次に作るファイルから新しい鍵を使います。前に作ったファイルは古い鍵のまま残ります（作り直せば今の鍵で版が上がります）。</p>
+      <p class="text-sm text-base-content/60 mt-2">次に作るファイルから新しい鍵を使います。前に作ったファイルは古い鍵のまま残ります（作り直せば現行鍵で版が上がります）。</p>
     </form>
     {{- end}}
     {{- if gt (len .Data.Keys) 1}}
@@ -82,11 +82,11 @@
             {{- $month := chargingMonth .Period}}
             {{- if .Files}}
             <form id="rebuild-{{$month}}" method="post" action="/charging/{{$month}}/rebuild"></form>
-            <button type="button" class="btn btn-xs whitespace-nowrap" title="今の鍵で版を上げて作ります" command="show-modal" commandfor="dialog-rebuild-{{$month}}">作り直す</button>
+            <button type="button" class="btn btn-xs whitespace-nowrap" title="現行鍵で版を上げて作ります" command="show-modal" commandfor="dialog-rebuild-{{$month}}">作り直す</button>
             {{template "confirm" (dict "ID" (printf "dialog-rebuild-%s" $month) "Title" "作り直す" "Form" (printf "rebuild-%s" $month) "Label" "作り直す" "Class" "btn-primary"
-              "Message" (printf "%s のファイルを今の鍵で作り直し、版を上げます。古い版も残ります。外部のシステムには新しい版を渡してください。よろしいですか？" $month))}}
+              "Message" (printf "%s のファイルを現行鍵で作り直し、版を上げます。古い版も残ります。外部のシステムには新しい版を渡してください。よろしいですか？" $month))}}
             {{- else}}
-            <form method="post" action="/charging/{{$month}}/rebuild"><button type="submit" class="btn btn-xs whitespace-nowrap" title="今の鍵で作ります">作る</button></form>
+            <form method="post" action="/charging/{{$month}}/rebuild"><button type="submit" class="btn btn-xs whitespace-nowrap" title="現行鍵で作ります">作る</button></form>
             {{- end}}
           </td>
           {{- end}}
@@ -99,7 +99,7 @@
   </div>
   {{- if .Failures}}
   <div role="alert" class="alert alert-warning mb-4">
-    <span>利用の集計を読み切れていない日があります（その日に登録されていた回線は usage_complete が false になります）:
+    <span>利用集計を読み切れていない日があります（その日に登録されていた回線は usage_complete が false になります）:
       {{- range .Failures}} {{.Date.Format "2006-01-02"}}{{end}}</span>
   </div>
   {{- end}}

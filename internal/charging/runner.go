@@ -246,7 +246,7 @@ func (r *Runner) importUsage(ctx context.Context, by string) (string, error) {
 	}
 	r.record(ctx, by, audit.ActionChargingImport, "", detail)
 	if len(failed) > 0 {
-		return text, fmt.Errorf("利用の集計を読めなかった日があります: %s", strings.Join(failed, ", "))
+		return text, fmt.Errorf("利用集計を読めなかった日があります: %s", strings.Join(failed, ", "))
 	}
 	return text, nil
 }

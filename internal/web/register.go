@@ -212,7 +212,7 @@ func (h *Handler) finishRegister(w http.ResponseWriter, r *http.Request, f regis
 	}
 	switch {
 	case err != nil && !errors.Is(err, db.ErrTenantNotFound):
-		f.Error = sideLabel(f.Side) + "への登録の後、台帳を書けませんでした（結果を確かめる印を付けました）。"
+		f.Error = sideLabel(f.Side) + "への登録の後、台帳を書けませんでした（結果未確定として記録しました）。"
 		h.renderRegister(w, r, http.StatusServiceUnavailable, f)
 		return
 	case err != nil:

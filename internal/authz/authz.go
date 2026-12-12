@@ -142,7 +142,7 @@ var rules = map[Op]rule{
 	ReconcileView:         {"突き合わせの結果の閲覧", []Role{Operator, SystemAdmin}, false},
 	ReconcileManage:       {"突き合わせの実行と対応", []Role{SystemAdmin}, false},
 	ChargingView:          {"課金レコードの一覧とダウンロード", []Role{Operator, SystemAdmin}, false},
-	ChargingManage:        {"PGP の公開鍵の登録と課金レコードの作り直し", []Role{SystemAdmin}, false},
+	ChargingManage:        {"PGP 公開鍵の登録と課金レコードの作り直し", []Role{SystemAdmin}, false},
 	ExternalIDUpdate:      {"外部の顧客番号と回線の番号の設定", []Role{Operator, SystemAdmin}, false},
 	RadsecView:            {"RadSec の設定・配置・AP・グループの閲覧", all, true},
 	RadsecAPManage:        {"AP・グループの登録・更新・削除", []Role{TenantAdmin, Operator, SystemAdmin}, true},

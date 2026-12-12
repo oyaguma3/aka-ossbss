@@ -124,7 +124,7 @@ func (h *Handler) chargingList(w http.ResponseWriter, r *http.Request) {
 	d := chargingData{}
 	switch r.URL.Query().Get("started") {
 	case "import":
-		d.Message = "利用の集計の取り込みを始めました。"
+		d.Message = "利用集計の取り込みを始めました。"
 	case "close":
 		d.Message = "締めを始めました。締める月がなければ、取り込みとファイルの生成だけを行います。"
 	case "rebuild":
@@ -194,7 +194,7 @@ func (h *Handler) chargingStarted(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, charging.ErrRunning):
 		h.renderCharging(w, r, http.StatusConflict, chargingData{Error: "取り込み・締め・作り直しのどれかが動いています。終わってからもう一度押してください。"})
 	case errors.Is(err, charging.ErrNoKey):
-		h.renderCharging(w, r, http.StatusConflict, chargingData{Error: "使える PGP の公開鍵がありません。先に登録してください。"})
+		h.renderCharging(w, r, http.StatusConflict, chargingData{Error: "使える PGP 公開鍵がありません。先に登録してください。"})
 	case errors.Is(err, charging.ErrNotClosed):
 		h.renderCharging(w, r, http.StatusBadRequest, chargingData{Error: "その月はまだ締めていません。"})
 	case err != nil:

@@ -44,7 +44,7 @@
   </fieldset>
   <div class="flex flex-col gap-1 pb-2">
     <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="mismatch" value="1" class="checkbox checkbox-sm"{{if .Query.Mismatch}} checked{{end}}>食い違いだけ</label>
-    <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="check" value="1" class="checkbox checkbox-sm"{{if .Query.CheckNeeded}} checked{{end}}>確かめているものだけ</label>
+    <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="check" value="1" class="checkbox checkbox-sm"{{if .Query.CheckNeeded}} checked{{end}}>結果未確定だけ</label>
     <label class="label cursor-pointer gap-2 text-sm"><input type="checkbox" name="deleted" value="1" class="checkbox checkbox-sm"{{if .Query.Deleted}} checked{{end}}>削除済みだけ</label>
   </div>
   <button type="submit" class="btn">検索</button>
@@ -78,7 +78,7 @@
         <td>{{with .Radius}}{{len .Rules}} 件{{else}}-{{end}}</td>
         <td class="whitespace-nowrap">
           {{- if .Deleted}}<span class="badge badge-ghost badge-sm">削除済み</span>{{end}}
-          {{- if .CheckNeeded}} <span class="badge badge-info badge-sm" title="下流の結果が分からなかった操作があります">確かめています</span>{{end}}
+          {{- if .CheckNeeded}} <span class="badge badge-info badge-sm" title="下流の応答を受け取れなかった操作があります。5 分ごとに自動で再確認します">結果未確定</span>{{end}}
           {{- if and (not .Deleted) .Mismatch}} <span class="badge badge-warning badge-sm badge-outline">食い違い</span>{{end}}
         </td>
       </tr>

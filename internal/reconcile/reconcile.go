@@ -178,7 +178,7 @@ func (r *Runner) record(ctx context.Context, run db.ReconcileRun, action, target
 
 // runDetail は実行の結果の文と監査ログの内容。
 func runDetail(run db.ReconcileRun, pending int) (string, map[string]any) {
-	text := fmt.Sprintf("読んだ行: 台帳 %d・vecgen 側 %d・radius 側 %d。直した数 %d、未対応 %d、見つけたずれ %d。",
+	text := fmt.Sprintf("読んだ行: 台帳 %d・vecgen 側 %d・radius 側 %d。修正済み %d、対応待ち %d、見つけたずれ %d。",
 		run.LedgerRows, run.VecgenRows, run.RadiusRows, run.FixedCount, pending, run.FindingsTotal)
 	return text, map[string]any{"trigger": run.Trigger, "state": run.State, "ledgerRows": run.LedgerRows, "vecgenRows": run.VecgenRows,
 		"radiusRows": run.RadiusRows, "fixable": run.FixableCount, "fixed": run.FixedCount, "pending": pending, "findings": run.FindingsTotal}
@@ -558,7 +558,7 @@ func (r *Runner) CheckMarked(ctx context.Context) (string, error) {
 	if fixed == 0 {
 		return "", nil
 	}
-	return fmt.Sprintf("結果を確かめる印の %d 件を読み直しました。", fixed), nil
+	return fmt.Sprintf("結果未確定の %d 件を再確認しました。", fixed), nil
 }
 
 // Import は IMSI を台帳に取り込む（Y6）。実行のときにロックの中で読み直し、解消していれば db.FindingGone を返す。

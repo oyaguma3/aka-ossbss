@@ -126,7 +126,7 @@ func TestClassify(t *testing.T) {
 		t.Errorf("create plan = %+v", p)
 	}
 	p = Classify(VecgenCreate, tenant, rows(3, 5), entries)
-	if len(p.Errors) != 2 || !strings.Contains(p.Errors[0].Message, "別のテナント") || !strings.Contains(p.Errors[1].Message, "確かめている") ||
+	if len(p.Errors) != 2 || !strings.Contains(p.Errors[0].Message, "別のテナント") || !strings.Contains(p.Errors[1].Message, "結果未確定") ||
 		!slices.Equal(p.CheckNeeded, []string{"001010000000005"}) {
 		t.Errorf("create errors = %+v", p)
 	}

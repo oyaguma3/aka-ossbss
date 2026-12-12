@@ -174,10 +174,10 @@
     <p class="text-base-content/60">まだ実行していません。</p>
     {{- end}}
     {{- with .Finished}}
-    <p>直した数 {{.FixedCount}}、対応を待つもの <a class="link" href="/reconcile/{{.ID}}?status=pending">{{$.Pending}}</a>（{{datetime .StartedAt}} の実行）</p>
+    <p>修正済み {{.FixedCount}}、対応待ち <a class="link" href="/reconcile/{{.ID}}?status=pending">{{$.Pending}}</a>（{{datetime .StartedAt}} の実行）</p>
     {{- end}}
     {{- range .FailedSchedules}}
-    <div role="alert" class="alert alert-error"><span>定期の処理「{{scheduleName .Name}}」が失敗しました（{{datetime .StartedAt}}）: {{.Detail}}</span></div>
+    <div role="alert" class="alert alert-error"><span>定期処理「{{scheduleName .Name}}」が失敗しました（{{datetime .StartedAt}}）: {{.Detail}}</span></div>
     {{- end}}
   </div>
 </div>

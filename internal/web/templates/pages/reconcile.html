@@ -121,7 +121,7 @@
       <dt class="text-base-content/60">開始</dt><dd>{{datetime .Run.StartedAt}}</dd>
       <dt class="text-base-content/60">終了</dt><dd>{{datetime .Run.FinishedAt}}</dd>
       <dt class="text-base-content/60">読んだ行</dt><dd>台帳 {{.Run.LedgerRows}}・vecgen 側 {{.Run.VecgenRows}}・radius 側 {{.Run.RadiusRows}}</dd>
-      <dt class="text-base-content/60">自動で直す対象</dt><dd>{{.Run.FixableCount}} 件（直した数 {{.Run.FixedCount}}）</dd>
+      <dt class="text-base-content/60">自動で直す対象</dt><dd>{{.Run.FixableCount}} 件（修正済み {{.Run.FixedCount}}）</dd>
       <dt class="text-base-content/60">見つけたずれ</dt><dd>{{.Run.FindingsTotal}} 件</dd>
       {{- with .Run.Error}}<dt class="text-base-content/60">誤り</dt><dd class="text-error">{{.}}</dd>{{end}}
     </dl>

@@ -1,6 +1,6 @@
 {{define "content" -}}
 <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-  <h1 class="text-2xl font-bold">一括のジョブ</h1>
+  <h1 class="text-2xl font-bold">ジョブ管理</h1>
   {{- if .Data.CanManage}}<a class="btn btn-primary btn-sm" href="/jobs/new">ジョブを登録</a>{{end}}
 </div>
 <p class="text-sm text-base-content/60 mb-4">{{if .Data.Staff}}一括投入のジョブは対象（vecgen 側・radius 側）ごとに、テナント全員の一括変更のジョブはまとめて 1 つずつ、確定した順に動きます。{{else}}このテナントのテナント全員の一括変更のジョブです。ジョブは全テナントを通して 1 つずつ、出した順に動きます。{{end}}</p>
@@ -11,7 +11,7 @@
 {{define "job-table" -}}
 <div id="job-table" class="overflow-x-auto bg-base-100 rounded-box shadow"{{if .Active}} hx-get="/jobs" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
   <table class="table table-sm">
-    <thead><tr><th>ID</th><th>種類</th><th>状態</th><th>進み具合</th><th>成功・変えた</th><th>既にある・変更なし</th><th>ない・飛ばした</th><th>失敗</th><th>未処理</th><th>対象</th><th>出した人</th><th>日時</th></tr></thead>
+    <thead><tr><th>ID</th><th>種類</th><th>状態</th><th>進み具合</th><th>成功・変更</th><th>既存・変更なし</th><th>なし・スキップ</th><th>失敗</th><th>未処理</th><th>対象</th><th>出した人</th><th>日時</th></tr></thead>
     <tbody>
       {{- range .Jobs}}
       <tr>

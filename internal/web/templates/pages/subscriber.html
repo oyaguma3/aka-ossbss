@@ -14,7 +14,7 @@
   </h1>
   {{template "alerts" (dict "Message" .Message "Error" .Error)}}
   {{- if $e.CheckNeeded}}
-  <div role="status" class="alert alert-info mb-4"><span>結果を確かめています（下流の結果が分からなかった操作があります。aka-provisioner と下流が応答するようになったら、開き直すと台帳を下流に合わせます）。</span></div>
+  <div role="status" class="alert alert-info mb-4"><span>結果未確定です（下流の応答を受け取れなかった操作があります。5 分ごとに自動で再確認します。aka-provisioner と下流が応答するようになったら、開き直しても台帳を下流に合わせます）。</span></div>
   {{- end}}
   {{- range .Drifts}}<div role="status" class="alert alert-warning mb-2"><span>{{.}}</span></div>{{end}}
 
@@ -170,7 +170,7 @@
     {{- end}}
 
     {{- if not $present}}
-    <p class="text-base-content/60">{{if $e.Pending}}登録の結果を確かめています。{{else}}登録されていません。{{end}}</p>
+    <p class="text-base-content/60">{{if $e.Pending}}登録の結果が未確定です。{{else}}登録されていません。{{end}}</p>
     {{- if and (eq $side "vecgen") $d.Perm.VecgenNew}}<div><a class="btn btn-sm" href="/subscribers/new?side=vecgen&imsi={{$e.IMSI}}">vecgen 側に登録する</a></div>{{end}}
     {{- if and (eq $side "radius") $d.Perm.RadiusNew}}<div><a class="btn btn-sm" href="/subscribers/new?side=radius&imsi={{$e.IMSI}}">radius 側に登録する</a></div>{{end}}
     {{- else}}

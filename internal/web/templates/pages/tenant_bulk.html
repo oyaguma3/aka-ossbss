@@ -22,7 +22,7 @@
         </tbody>
       </table>
     </div>
-    <p class="text-sm">片側だけに登録: {{.Breakdown.OneSided}} 人 ／ 確かめ中: {{.Breakdown.CheckNeeded}} 人{{if .Breakdown.CheckNeeded}}（確かめ中の加入者は失敗に数えます。突き合わせで解消してから出してください）{{end}}</p>
+    <p class="text-sm">片側だけに登録: {{.Breakdown.OneSided}} 人 ／ 結果未確定: {{.Breakdown.CheckNeeded}} 人{{if .Breakdown.CheckNeeded}}（結果未確定の加入者は失敗に数えます。突き合わせで解消してから出してください）{{end}}</p>
   </div>
 </div>
 
@@ -89,7 +89,7 @@
       {{- if .PreviewError}}
       <li>変わる人数の見込み: 数えられませんでした</li>
       {{- else}}
-      <li>変わる人数の見込み: <strong>{{.Changes}} 人</strong>（ほかは「変更なし」か「飛ばした」になります）</li>
+      <li>変わる人数の見込み: <strong>{{.Changes}} 人</strong>（ほかは「変更なし」か「スキップ」になります）</li>
       {{- end}}
       {{- if and (ne .Op "terminate") (index .Breakdown.Vecgen "terminated")}}<li>解約の側は変えません。</li>{{end}}
     </ul>

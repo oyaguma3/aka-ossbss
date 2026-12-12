@@ -95,7 +95,7 @@ func scheduleNameLabel(s string) string {
 	case "reconcile":
 		return "突き合わせ"
 	case "check-needed":
-		return "結果を確かめる印の読み直し"
+		return "結果未確定の再確認"
 	case "retention":
 		return "13 か月より古い記録の削除"
 	case "job-sweep":
@@ -105,7 +105,7 @@ func scheduleNameLabel(s string) string {
 	case "login-sweep":
 		return "期限の切れたログインのセッションの整理"
 	case charging.JobUsageImport:
-		return "利用の集計の取り込み"
+		return "利用集計の取り込み"
 	case charging.JobClose:
 		return "課金レコードの締め"
 	case charging.JobRebuild:

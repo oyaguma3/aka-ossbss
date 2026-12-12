@@ -434,13 +434,13 @@ func TestReconcileDashboard(t *testing.T) {
 	e.addRun(db.RunCompleted, pendingFinding(imsiNew, db.SideVecgen, 10), pendingFinding(imsiNew, db.SideRadius, 10))
 	e.db.runs[0].FixedCount = 3
 	body := get(c, "/").Body.String()
-	if !strings.Contains(body, "直した数 3") || !strings.Contains(body, ">2</a>") {
+	if !strings.Contains(body, "修正済み 3") || !strings.Contains(body, ">2</a>") {
 		t.Errorf("card: %s", body)
 	}
 	// 失敗は最後の実行に、一覧は 1 つ前の完了の結果を出す。
 	e.addRun(db.RunFailed)
 	e.db.runs[1].Error = "下流に届きません"
-	if body := get(c, "/").Body.String(); !strings.Contains(body, "下流に届きません") || !strings.Contains(body, "直した数 3") {
+	if body := get(c, "/").Body.String(); !strings.Contains(body, "下流に届きません") || !strings.Contains(body, "修正済み 3") {
 		t.Errorf("failed run: %s", body)
 	}
 	// 保留の警告。
@@ -452,10 +452,10 @@ func TestReconcileDashboard(t *testing.T) {
 	e.db.schedules = []db.ScheduledRun{{Name: "retention", Status: db.ScheduleFailed, Detail: "DB に届きません", StartedAt: time.Now()},
 		{Name: "check-needed", Status: db.ScheduleOK, Detail: "2 件", StartedAt: time.Now()}}
 	body = get(c, "/").Body.String()
-	if !strings.Contains(body, "13 か月より古い記録の削除") || !strings.Contains(body, "DB に届きません") || strings.Contains(body, "結果を確かめる印の読み直し") {
+	if !strings.Contains(body, "13 か月より古い記録の削除") || !strings.Contains(body, "DB に届きません") || strings.Contains(body, "結果未確定の再確認") {
 		t.Errorf("schedules: %s", body)
 	}
-	if body := get(c, "/reconcile").Body.String(); !strings.Contains(body, "結果を確かめる印の読み直し") {
+	if body := get(c, "/reconcile").Body.String(); !strings.Contains(body, "結果未確定の再確認") {
 		t.Errorf("list has no schedule state")
 	}
 }

@@ -1,5 +1,5 @@
 {{define "content" -}}
-<div class="breadcrumbs text-sm mb-2"><ul><li><a href="/jobs">一括のジョブ</a></li><li>ジョブ {{.Data.Job.ID}}</li></ul></div>
+<div class="breadcrumbs text-sm mb-2"><ul><li><a href="/jobs">ジョブ管理</a></li><li>ジョブ {{.Data.Job.ID}}</li></ul></div>
 {{- with .Data}}
 <h1 class="text-2xl font-bold mb-4">ジョブ {{.Job.ID}} {{template "job-state" .Job.State}}</h1>
 {{template "alerts" (dict "Message" .Message "Error" .Error)}}
@@ -130,7 +130,7 @@
 <div class="card bg-base-100 shadow mt-4">
   <div class="card-body">
     <h2 class="card-title">このジョブの前に戻す</h2>
-    <p class="text-sm">このジョブが実際に変えた加入者は {{.Changes}} 人です。戻すのは、その加入者のうち今もこのジョブの書いた値のままの人だけです（その後に別の操作で変わった人は「飛ばした」になります）。戻せるのは 1 回だけです。</p>
+    <p class="text-sm">このジョブが実際に変えた加入者は {{.Changes}} 人です。戻すのは、その加入者のうち今もこのジョブの書いた値のままの人だけです（その後に別の操作で変わった人は「スキップ」になります）。戻せるのは 1 回だけです。</p>
     {{- with .Undo.ID}}
     <p>元に戻すジョブ: <a class="link" href="/jobs/{{.}}">ジョブ {{.}}</a>（{{jobState $.Undo.State}}）</p>
     {{- end}}
@@ -161,13 +161,13 @@
       </div>
       <div class="stats stats-vertical sm:stats-horizontal w-full">
         {{- if .Job.TenantJob}}
-        <div class="stat"><div class="stat-title">変えた</div><div class="stat-value text-2xl">{{.Job.OK}}</div></div>
+        <div class="stat"><div class="stat-title">変更</div><div class="stat-value text-2xl">{{.Job.OK}}</div></div>
         <div class="stat"><div class="stat-title">変更なし</div><div class="stat-value text-2xl">{{.Job.Unchanged}}</div></div>
-        <div class="stat"><div class="stat-title">飛ばした</div><div class="stat-value text-2xl">{{.Job.Skipped}}</div></div>
+        <div class="stat"><div class="stat-title">スキップ</div><div class="stat-value text-2xl">{{.Job.Skipped}}</div></div>
         {{- else}}
         <div class="stat"><div class="stat-title">成功</div><div class="stat-value text-2xl">{{.Job.OK}}</div></div>
-        <div class="stat"><div class="stat-title">既にある</div><div class="stat-value text-2xl">{{.Job.Exists}}</div></div>
-        <div class="stat"><div class="stat-title">ない</div><div class="stat-value text-2xl">{{.Job.Absent}}</div></div>
+        <div class="stat"><div class="stat-title">既存</div><div class="stat-value text-2xl">{{.Job.Exists}}</div></div>
+        <div class="stat"><div class="stat-title">なし</div><div class="stat-value text-2xl">{{.Job.Absent}}</div></div>
         {{- end}}
         <div class="stat"><div class="stat-title">失敗</div><div class="stat-value text-2xl{{if .Job.Failed}} text-error{{end}}">{{.Job.Failed}}</div></div>
         <div class="stat"><div class="stat-title">未処理</div><div class="stat-value text-2xl">{{.Job.Unprocessed}}</div></div>
@@ -177,7 +177,7 @@
   </div>
   {{- if .Rows}}
   <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-    <h2 class="font-semibold">{{if .Job.TenantJob}}失敗・飛ばした・未処理の加入者{{else}}成功以外の行{{end}}{{if .MoreRows}}（最初の {{len .Rows}} 行）{{end}}</h2>
+    <h2 class="font-semibold">{{if .Job.TenantJob}}失敗・スキップ・未処理の加入者{{else}}成功以外の行{{end}}{{if .MoreRows}}（最初の {{len .Rows}} 行）{{end}}</h2>
     <a class="btn btn-sm" href="/jobs/{{.Job.ID}}/rows.csv">CSV で取り出す</a>
   </div>
   <div class="overflow-x-auto bg-base-100 rounded-box shadow">

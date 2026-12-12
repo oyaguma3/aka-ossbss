@@ -416,7 +416,7 @@ func TestUnknownResult(t *testing.T) {
 	e.pv.errs["radius.state.inactive"] = unavailable
 	e.pv.errs["radius.batch"] = unavailable
 	w = post(h, "/subscribers/"+imsiOwn+"/state", form("side", "radius", "state", "inactive"))
-	mustContain(t, w.Body.String(), "結果を確かめています。しばらくしてから開き直してください。")
+	mustContain(t, w.Body.String(), "結果未確定として記録しました。5 分ごとに自動で再確認します。")
 	if en, _ := e.db.entry(imsiOwn); !en.CheckNeeded || en.RadiusState != "active" {
 		t.Errorf("ledger = %+v", en)
 	}

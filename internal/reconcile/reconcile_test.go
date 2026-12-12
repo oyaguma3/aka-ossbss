@@ -488,7 +488,7 @@ func TestRunFixesAndReports(t *testing.T) {
 	if run.State != db.RunCompleted || run.FixableCount != 5 || run.FixedCount != 5 || run.FindingsTotal != 9 || run.LedgerRows != 8 || run.VecgenRows != 7 || run.RadiusRows != 7 {
 		t.Errorf("run = %+v", run)
 	}
-	if !strings.Contains(detail, "直した数 5") || !strings.Contains(detail, "未対応 3") {
+	if !strings.Contains(detail, "修正済み 5") || !strings.Contains(detail, "対応待ち 3") {
 		t.Errorf("detail = %q", detail)
 	}
 	// 台帳が下流に合う。

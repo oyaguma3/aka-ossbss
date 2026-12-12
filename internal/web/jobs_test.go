@@ -537,7 +537,7 @@ func TestJobRecheck(t *testing.T) {
 	marked()
 	e.pv.errs["vecgen.batch"] = pvError(503, "DOWNSTREAM_UNAVAILABLE")
 	w := upload(t, h, vecgenFields(), "a.csv", vecgenCSV(imsiNew))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "確かめている") || len(e.db.jobs) != 0 {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "結果未確定") || len(e.db.jobs) != 0 {
 		t.Fatalf("marked and unreadable = %d %s", w.Code, w.Body)
 	}
 	delete(e.pv.errs, "vecgen.batch")
@@ -658,7 +658,7 @@ func TestJobDetailAndInterrupt(t *testing.T) {
 		!strings.Contains(w.Header().Get("Content-Disposition"), "job-1-rows.csv") {
 		t.Errorf("csv = %d %v", w.Code, w.Header())
 	}
-	want := "\xEF\xBB\xBFline,imsi,result,unknown,reason\n3," + imsiOwn + ",失敗,結果不明,\"接続できません, 詳しくは\"\n5," + imsiOther + ",既にある,,\n"
+	want := "\xEF\xBB\xBFline,imsi,result,unknown,reason\n3," + imsiOwn + ",失敗,結果不明,\"接続できません, 詳しくは\"\n5," + imsiOther + ",既存,,\n"
 	if got := w.Body.String(); got != want {
 		t.Errorf("csv = %q, want %q", got, want)
 	}

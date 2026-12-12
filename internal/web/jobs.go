@@ -78,12 +78,12 @@ func jobStateLabel(state string) string {
 }
 
 var jobRowLabels = map[string]string{
-	db.RowExists:      "既にある",
-	db.RowAbsent:      "ない",
+	db.RowExists:      "既存",
+	db.RowAbsent:      "なし",
 	db.RowFailed:      "失敗",
 	db.RowUnprocessed: "未処理",
 	db.RowExcluded:    "除いた",
-	db.RowSkipped:     "飛ばした",
+	db.RowSkipped:     "スキップ",
 }
 
 // jobRowLabel は行の結果の名前を返す。
@@ -134,7 +134,7 @@ func (h *Handler) jobList(w http.ResponseWriter, r *http.Request) {
 	}
 	d := jobListData{Jobs: jobs, CanManage: can(r, authz.JobManage), Active: slices.ContainsFunc(jobs, db.Job.Active),
 		Staff: can(r, authz.JobView), Tenants: t}
-	h.renderPart(w, r, http.StatusOK, "jobs", "job-table", "一括のジョブ", d)
+	h.renderPart(w, r, http.StatusOK, "jobs", "job-table", "ジョブ管理", d)
 }
 
 // jobVisible は、利用者がそのジョブを見てよいかを確かめる（運用担当・システム管理者はすべて、テナントの管理者は自分のテナントの

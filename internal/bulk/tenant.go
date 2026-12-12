@@ -67,7 +67,7 @@ type StateSet map[db.Side]string
 // 飛ばした・失敗の理由。
 const (
 	msgOutOfTenant = "所属が変わったか、削除されました。"
-	msgCheck       = "下流の結果を確かめている途中です（確かめ中）。突き合わせで解消してからもう一度出してください。"
+	msgCheck       = "結果未確定の加入者です。突き合わせで解消してからもう一度出してください。"
 	msgTerminated  = "解約（Terminated）なので変えません。"
 	msgNoSides     = "どちらの側にも登録がありません。"
 	msgNoRadius    = "radius 側に登録がありません。"

@@ -378,16 +378,16 @@ func EvaluateKey(now time.Time, key *db.PGPKey, pending int) KeyState {
 	}
 	switch {
 	case key == nil && pending > 0:
-		s.Warning = fmt.Sprintf("PGP の公開鍵が登録されていないので、%d か月分のファイルを保留しています。", pending)
+		s.Warning = fmt.Sprintf("PGP 公開鍵が登録されていないので、%d か月分のファイルを保留しています。", pending)
 	case key == nil && now.In(db.JST).Day() >= keyWarnDay:
-		s.Warning = "PGP の公開鍵が登録されていません。翌月 1 日の締めまでに登録してください。"
+		s.Warning = "PGP 公開鍵が登録されていません。翌月 1 日の締めまでに登録してください。"
 	case s.Expired:
-		s.Warning = "PGP の公開鍵の期限が切れています。ファイルを作れないので、新しい鍵を登録してください。"
+		s.Warning = "PGP 公開鍵の期限が切れています。ファイルを作れないので、新しい鍵を登録してください。"
 		if pending > 0 {
-			s.Warning = fmt.Sprintf("PGP の公開鍵の期限が切れているので、%d か月分のファイルを保留しています。新しい鍵を登録してください。", pending)
+			s.Warning = fmt.Sprintf("PGP 公開鍵の期限が切れているので、%d か月分のファイルを保留しています。新しい鍵を登録してください。", pending)
 		}
 	case key != nil && !key.ExpiresAt.IsZero() && key.ExpiresAt.Sub(now) <= keyWarnDays*24*time.Hour:
-		s.Warning = fmt.Sprintf("PGP の公開鍵の期限が近づいています（%s まで）。", key.ExpiresAt.In(db.JST).Format(time.DateOnly))
+		s.Warning = fmt.Sprintf("PGP 公開鍵の期限が近づいています（%s まで）。", key.ExpiresAt.In(db.JST).Format(time.DateOnly))
 	}
 	return s
 }

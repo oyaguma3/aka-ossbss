@@ -385,7 +385,7 @@ func TestHomeByRole(t *testing.T) {
 	mustContain(t, body, "テナント管理者", "<td>アカウントの管理</td>\n            <td>自分のテナントのテナントユーザー</td>")
 	// 運用担当: テナントに属さない。vecgen 側の登録・変更はできない。
 	body = do(newDevHandler(t, d, "c@example.com"), "GET", "/", nil).Body.String()
-	mustContain(t, body, "運用担当", "なし（すべてのテナントを扱う）",
+	mustContain(t, body, "運用担当", "全テナント操作可能",
 		"<td>radius 側の登録</td>\n            <td>すべて</td>", "<td>vecgen 側の登録（鍵の入力）</td>\n            <td>できない</td>")
 	// システム管理者: すべて。
 	body = do(newDevHandler(t, d, "d@example.com"), "GET", "/", nil).Body.String()

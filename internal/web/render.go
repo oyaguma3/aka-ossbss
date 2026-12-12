@@ -162,7 +162,7 @@ func navItems(a authz.Actor) []navItem {
 	target := a.TenantID // A・B は自分のテナントのものとして判定する
 	switch {
 	case authz.Allowed(a, authz.JobView, target):
-		items = append(items, navItem{"一括のジョブ", "/jobs", []string{"jobs"}})
+		items = append(items, navItem{"ジョブ管理", "/jobs", []string{"jobs"}})
 	case authz.Allowed(a, authz.TenantJobView, target):
 		items = append(items, navItem{"一括変更のジョブ", "/jobs", []string{"jobs"}})
 	}

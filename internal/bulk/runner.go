@@ -714,7 +714,7 @@ func (j *jobRun) processCreate(row Row, meta db.Meta) rowResult {
 		Check: func(e db.Entry, exists bool) string {
 			switch {
 			case exists && e.CheckNeeded:
-				return refuse(db.RowFailed, "検証の後に、下流の結果を確かめる印が付きました。")
+				return refuse(db.RowFailed, "検証の後に、結果未確定になりました。")
 			case exists && e.Deleted():
 				if _, approved := slices.BinarySearch(j.deleted, row.IMSI); !approved || j.job.DeletedChoice != db.DeletedInclude {
 					return refuse(db.RowFailed, "検証の後に削除されました（登録し直すには承認が要ります）。")
@@ -805,7 +805,7 @@ func (j *jobRun) processDelete(row Row, meta db.Meta) rowResult {
 			case !exists || e.Deleted() || !e.Present(side):
 				return refuse(db.RowAbsent, "台帳にありません。")
 			case e.CheckNeeded:
-				return refuse(db.RowFailed, "検証の後に、下流の結果を確かめる印が付きました。")
+				return refuse(db.RowFailed, "検証の後に、結果未確定になりました。")
 			case e.State(side) == db.StateActive:
 				return refuse(db.RowFailed, "検証の後に利用中（Active）になりました。")
 			}

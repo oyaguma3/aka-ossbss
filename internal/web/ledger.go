@@ -31,10 +31,10 @@ func (h *Handler) recheck(r *http.Request, imsi string) bool {
 	return fixed
 }
 
-// unknownMessage は、結果が分からなかったときの文（設計概要 §15 の「結果を確かめています」）。
+// unknownMessage は、結果が分からなかったときの文（設計概要 §15 の「結果未確定」）。
 func unknownMessage(what string, o ledger.Outcome) string {
 	if o.Fixed {
 		return what + "の結果が分かりませんでした（aka-provisioner か下流が応答しませんでした）。読み直して台帳を下流に合わせました。今の状態を確かめてください。"
 	}
-	return what + "の結果が分かりませんでした（aka-provisioner か下流が応答しませんでした）。結果を確かめています。しばらくしてから開き直してください。"
+	return what + "の結果が分かりませんでした（aka-provisioner か下流が応答しませんでした）。結果未確定として記録しました。5 分ごとに自動で再確認します。"
 }

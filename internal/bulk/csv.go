@@ -217,7 +217,7 @@ func Classify(kind Kind, tenant int64, rows []Row, entries map[string]db.Entry) 
 		e, ok := entries[r.IMSI]
 		if ok && e.CheckNeeded {
 			p.CheckNeeded = append(p.CheckNeeded, r.IMSI)
-			fail(r, "下流の結果を確かめている IMSI です。結果が確かめられてから投入してください。")
+			fail(r, "結果未確定の IMSI です。結果が確定してから投入してください。")
 			continue
 		}
 		if kind.Create() {
