@@ -352,11 +352,11 @@ jobs:
       # 契約テストの相手にする aka-provisioner と、その下流（aka-vecgen・aka-radius・radsec-ca・エッジ）のコミット。
       # 下流は aka-provisioner の ci.yml の VECGEN_REF・RADIUS_REF・CA_REF・EDGE_REF（aka-mvpset の versions.env）に合わせる。
       # aka-provisioner や下流の API を変えたら、その main のコミットに更新する。
-      PROVISIONER_REF: dfd31fc04fa4f69779a64fdbf9bca72a6c8ed2fa
+      PROVISIONER_REF: d7ed2adeb44b85f6a5eddb0a77e8b8e52199ff7b
       VECGEN_REF: ead04b1054b74431cb2446863b240ecc09fbf8b8
       RADIUS_REF: 15b180e78407f77b637f1395dc21f7829b717ab0
       CA_REF: 1509373cb48f2f7b0b0fcc47301c6ebcc85945a7
-      EDGE_REF: f0c1c007cbd4ed1f4e47689ef564825ffddde134
+      EDGE_REF: eccfe6d471a2de4025975876f90c977a494d26f7
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
