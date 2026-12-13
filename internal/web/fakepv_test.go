@@ -33,8 +33,10 @@ type fakePV struct {
 	errs, applyErrs map[string]error
 	// ops は書き込みの記録。lastSessions は最後のセッションの条件、lastRadiusUpdate は最後の radius 側の変更、lastVecgenCreate は
 	// 最後の vecgen 側の登録（Ki・OPc を含む。送ったことの確かめにだけ使う）。
-	ops              []string
-	lastSessions     provisioner.SessionParams
+	ops          []string
+	lastSessions provisioner.SessionParams
+	// sessionCalls はセッションの一覧の呼び出しの記録。
+	sessionCalls     []provisioner.SessionParams
 	lastRadiusUpdate provisioner.RadiusSubscriberUpdate
 	lastVecgenUpdate provisioner.VecgenSubscriberUpdate
 	lastVecgenCreate provisioner.VecgenSubscriberCreate
@@ -278,7 +280,21 @@ func (f *fakePV) Sessions(_ context.Context, p provisioner.SessionParams) (provi
 			l.Items = append(l.Items, s)
 		}
 	}
-	l.NextCursor = f.sessionsNext
+	f.sessionCalls = append(f.sessionCalls, p)
+	if f.sessionsNext != "" {
+		l.NextCursor = f.sessionsNext
+		return l, nil
+	}
+	// aka-radius と同じく、続きの位置は読み飛ばす件数、1 回の件数は limit（省略時は 100）。
+	offset, _ := strconv.Atoi(p.Cursor)
+	limit := p.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	l.Items = l.Items[min(offset, len(l.Items)):]
+	if len(l.Items) > limit {
+		l.Items, l.NextCursor = l.Items[:limit], strconv.Itoa(offset+limit)
+	}
 	return l, nil
 }
 

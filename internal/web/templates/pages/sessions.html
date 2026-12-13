@@ -16,13 +16,27 @@
     <input name="imsi" value="{{.IMSIs}}" maxlength="1700" spellcheck="false" class="input w-96 max-w-full font-mono"
       placeholder="{{if .Filter.Selectable}}カンマ区切りで 100 件まで{{else}}15 桁（空なら自分のテナントのすべて）{{end}}">
   </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">開始（から）</legend>
+    <input type="datetime-local" name="from" value="{{.Time.FromValue}}" class="input w-56">
+  </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">開始（まで）</legend>
+    <input type="datetime-local" name="to" value="{{.Time.ToValue}}" class="input w-56">
+  </fieldset>
   <button type="submit" class="btn btn-outline mb-1">表示</button>
+  {{- if or .Time.FromValue .Time.ToValue}}
+  <a href="{{.StartCleared}}" class="link pb-3">開始の条件を消す</a>
+  {{- end}}
 </form>
 {{- if and .Filter.Selectable (not .Queried) (not .Error)}}
 <p class="text-base-content/60 mb-4">テナントか IMSI を選んでください（どちらか一方）。</p>
 {{- end}}
 
 {{- if .Queried}}
+{{- if .ScanLimited}}
+<div role="alert" class="alert alert-warning mb-4"><span>開始の条件に合うセッションを、{{.Scanned}} 件の中から探しました（1 回に読むのは {{.ScanMax}} 件まで）。この先は「次のページ」で続きを探せます。IMSI を指定すると、読む件数が減ってすぐに探せます。</span></div>
+{{- end}}
 {{template "pager" .Pager}}
 <div class="overflow-x-auto bg-base-100 rounded-box shadow">
   <table class="table table-sm">
@@ -46,7 +60,9 @@
         <td class="font-mono text-sm whitespace-nowrap">{{or .AcctSessionID "-"}}</td>
       </tr>
       {{- else}}
-      <tr><td colspan="{{if .Staff}}9{{else}}8{{end}}" class="text-base-content/60">セッションはありません。</td></tr>
+      <tr><td colspan="{{if .Staff}}9{{else}}8{{end}}" class="text-base-content/60">
+        {{- if .ScanLimited}}ここまでに読んだ中には、開始の条件に合うセッションはありません。{{else if .Time.Set}}開始の条件に合うセッションはありません。{{else}}セッションはありません。{{end -}}
+      </td></tr>
       {{- end}}
     </tbody>
   </table>
@@ -56,6 +72,7 @@
 <p class="text-sm text-base-content/60 mt-4">
   セッションは aka-radius が Access-Accept で作り、Accounting-Stop か期限（Accounting を受けるたびに 24 時間に延びます）で消えます。
   期限の早い順に出します。テナントは接続を受けたときの刻印のテナントです。ここではセッションを切断できません。
+  「開始」で絞ると、期限の早い順に読み進めながら、開始の日時が範囲に入るものだけを出します（並びは期限の早い順のままです）。
 </p>
 {{- end}}
 {{- end}}

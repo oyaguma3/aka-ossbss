@@ -9,6 +9,7 @@ import (
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
+	"github.com/oyaguma3/aka-ossbss/internal/provisioner"
 )
 
 // 一覧の絞り込み（画面の改修の UI7・UI12）の試験。
@@ -143,4 +144,149 @@ func TestAuditFilterPaging(t *testing.T) {
 	mustContain(t, body, "c-005", "c-001", firstLink("/audit?"+cond),
 		prevLink(fmt.Sprintf("/audit?action=%s&actor=c%%40example&before=%d&from=2026-12-01T10%%3A00&tenant=10&to=2026-12-01T10%%3A05", auditTenantCreate, last-2)))
 	mustNotContain(t, body, "x-0", "c-006", `rel="next"`)
+}
+
+// セッションの「開始」の絞り込み（UI7）。下流は期限の順にしか読めないので、続きを読み進めて開始の日時で拾う。
+func TestSessionStartFilter(t *testing.T) {
+	e := newTestEnv()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	// 2,500 件。i 番目（0 始まり）は、i が 7 の倍数なら範囲の中（10:00 台）、ほかは範囲の外（9:00 台）。中は 358 件。
+	inRange := func(i int) bool { return i%7 == 0 }
+	for i := range 2500 {
+		start := base.Add(-time.Hour + time.Duration(i)*time.Second)
+		if inRange(i) {
+			start = base.Add(time.Duration(i) * time.Second)
+		}
+		e.pv.sessions = append(e.pv.sessions, provisioner.Session{ID: fmt.Sprintf("s%04d", i), IMSI: imsiOwn, TenantID: 10,
+			NASIdentifier: fmt.Sprintf("nas-%04d", i), StartTime: start})
+	}
+	h := e.handler(t, "c@example.com")
+	cond := "from=2026-12-01T10%3A00&tenant=10&to=2026-12-01T10%3A59"
+	nas := func(i int) string { return fmt.Sprintf("nas-%04d<", i) }
+
+	// 1 ページ目: 中の 100 件（i = 0, 7, …, 693）。次は 101 件目（i = 700）から。下流は 1,000 件ずつ読む。
+	e.pv.sessionCalls = nil
+	body := get(h, "/sessions?"+cond).Body.String()
+	mustContain(t, body, nas(0), nas(693), nextLink("/sessions?from=2026-12-01T10%3A00&skip=700&tenant=10&to=2026-12-01T10%3A59"),
+		`name="from" value="2026-12-01T10:00"`, `name="to" value="2026-12-01T10:59"`,
+		`<a href="/sessions?tenant=10" class="link pb-3">開始の条件を消す</a>`)
+	mustNotContain(t, body, nas(1), nas(700), "先頭へ</a>", "件の中から探しました")
+	if n := strings.Count(body, `<td class="whitespace-nowrap col-pin">`); n != sessionsPerPage {
+		t.Errorf("rows = %d", n)
+	}
+	if len(e.pv.sessionCalls) != 1 || e.pv.sessionCalls[0].Limit != sessionScanChunk || e.pv.sessionCalls[0].Cursor != "" || e.pv.sessionCalls[0].TenantID != 10 {
+		t.Errorf("calls = %+v", e.pv.sessionCalls)
+	}
+	// 2 ページ目: i = 700〜1393。下流の 2 回目（cursor=1000）に進み、次は cursor=1000 の 400 件目（i = 1400）から。
+	e.pv.sessionCalls = nil
+	body = get(h, "/sessions?"+cond+"&skip=700").Body.String()
+	mustContain(t, body, nas(700), nas(1393), nextLink("/sessions?cursor=1000&from=2026-12-01T10%3A00&skip=400&tenant=10&to=2026-12-01T10%3A59"), firstLink("/sessions?"+cond))
+	mustNotContain(t, body, nas(693), nas(1400))
+	if len(e.pv.sessionCalls) != 2 || e.pv.sessionCalls[1].Cursor != "1000" {
+		t.Errorf("calls = %+v", e.pv.sessionCalls)
+	}
+	// 3 ページ目、最後のページ（i = 2100〜2499 の中の 58 件。次はない）。
+	body = get(h, "/sessions?cursor=1000&"+cond+"&skip=400").Body.String()
+	mustContain(t, body, nas(1400), nas(2093), nextLink("/sessions?cursor=2000&from=2026-12-01T10%3A00&skip=100&tenant=10&to=2026-12-01T10%3A59"))
+	body = get(h, "/sessions?cursor=2000&"+cond+"&skip=100").Body.String()
+	mustContain(t, body, nas(2100), nas(2499), firstLink("/sessions?"+cond))
+	mustNotContain(t, body, nas(2093), `rel="next"`)
+	if n := strings.Count(body, `<td class="whitespace-nowrap col-pin">`); n != 58 {
+		t.Errorf("last rows = %d", n)
+	}
+	// 1 ページがちょうど埋まって続きがないときは、「次のページ」を出さない。
+	body = get(h, "/sessions?tenant=10&from=2026-12-01T10%3A00&to=2026-12-01T10%3A11%3A33").Body.String()
+	mustContain(t, body, nas(0), nas(693))
+	mustNotContain(t, body, `rel="next"`, nas(700))
+
+	// 条件に合うものがない。
+	body = get(h, "/sessions?tenant=10&from=2026-12-02T00%3A00").Body.String()
+	mustContain(t, body, "開始の条件に合うセッションはありません。")
+	mustNotContain(t, body, `rel="next"`)
+
+	// IMSI とも組み合わせられる。
+	body = get(h, "/sessions?imsi="+imsiOwn+"&to=2026-12-01T09%3A59").Body.String()
+	mustContain(t, body, nas(1), nextLink("/sessions?imsi="+imsiOwn+"&skip=117&to=2026-12-01T09%3A59"))
+	mustNotContain(t, body, nas(0))
+
+	// 誤り: 日時、skip（「開始」の条件がないとき・範囲の外）。
+	for q, msg := range map[string]string{
+		"tenant=10&from=abc": msgBadTime,
+		"tenant=10&from=2026-12-01T10:01&to=2026-12-01T10:00": msgBadTimeOrder,
+		"tenant=10&skip=5":                          msgBadPos,
+		"tenant=10&from=2026-12-01T10:00&skip=0":    msgBadPos,
+		"tenant=10&from=2026-12-01T10:00&skip=1000": msgBadPos,
+		"tenant=10&from=2026-12-01T10:00&skip=-1":   msgBadPos,
+		"tenant=10&from=2026-12-01T10:00&cursor=x":  msgBadPos,
+	} {
+		if w := get(h, "/sessions?"+q); w.Code != 400 || !strings.Contains(w.Body.String(), msg) {
+			t.Errorf("%s = %d", q, w.Code)
+		}
+	}
+	// 「開始」の条件がなければ、今までどおり 100 件ずつ下流の続きの位置で送る。
+	e.pv.sessionCalls = nil
+	body = get(h, "/sessions?tenant=10").Body.String()
+	mustContain(t, body, nas(0), nas(99), nextLink("/sessions?cursor=100&tenant=10"))
+	if len(e.pv.sessionCalls) != 1 || e.pv.sessionCalls[0].Limit != sessionsPerPage {
+		t.Errorf("calls = %+v", e.pv.sessionCalls)
+	}
+	// 下流を読めないとき。
+	e.pv.errs["radius.sessions"] = fmt.Errorf("down")
+	if w := get(h, "/sessions?"+cond); w.Code < 500 {
+		t.Errorf("downstream error = %d", w.Code)
+	}
+}
+
+// 読む件数の上限（5,000 件）に届いたら、そこまでの分を出して、続きを「次のページ」で探させる。
+func TestSessionStartFilterScanLimit(t *testing.T) {
+	e := newTestEnv()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	total := sessionScanChunk*sessionScanChunks + 1500
+	for i := range total {
+		start := base.Add(-time.Hour)
+		// 範囲の中は、先頭の 3 件と、上限より先の 2 件だけ。
+		if i < 3 || i == 5200 || i == 6400 {
+			start = base
+		}
+		e.pv.sessions = append(e.pv.sessions, provisioner.Session{ID: fmt.Sprintf("s%04d", i), IMSI: imsiOwn, TenantID: 10,
+			NASIdentifier: fmt.Sprintf("nas-%04d", i), StartTime: start})
+	}
+	h := e.handler(t, "c@example.com")
+	cond := "from=2026-12-01T10%3A00&tenant=10"
+	e.pv.sessionCalls = nil
+	body := get(h, "/sessions?"+cond).Body.String()
+	mustContain(t, body, "nas-0000<", "nas-0002<", "5000 件の中から探しました（1 回に読むのは 5000 件まで）", "IMSI を指定すると",
+		nextLink("/sessions?cursor=5000&"+cond))
+	mustNotContain(t, body, "nas-5200<")
+	if len(e.pv.sessionCalls) != sessionScanChunks {
+		t.Errorf("calls = %d", len(e.pv.sessionCalls))
+	}
+	// 続き: 残りの 1,500 件を読み切る。
+	body = get(h, "/sessions?cursor=5000&"+cond).Body.String()
+	mustContain(t, body, "nas-5200<", "nas-6400<", firstLink("/sessions?"+cond))
+	mustNotContain(t, body, "件の中から探しました", `rel="next"`)
+	// 合うものが 1 件もないまま上限に届いたとき。
+	body = get(h, "/sessions?tenant=10&from=2026-12-02T00%3A00").Body.String()
+	mustContain(t, body, "ここまでに読んだ中には、開始の条件に合うセッションはありません。", nextLink("/sessions?cursor=5000&from=2026-12-02T00%3A00&tenant=10"))
+}
+
+// テナントユーザーには、「開始」で絞っても、自分のテナントの刻印のセッションだけを出す。
+func TestSessionStartFilterScope(t *testing.T) {
+	e := newTestEnv()
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	e.pv.sessions = []provisioner.Session{
+		{ID: "s1", IMSI: imsiOwn, TenantID: 10, NASIdentifier: "ap-01", StartTime: at},
+		{ID: "s2", IMSI: imsiOwn, TenantID: 20, NASIdentifier: "ap-other", StartTime: at},
+		{ID: "s3", IMSI: imsiOwn, TenantID: 10, NASIdentifier: "ap-early", StartTime: at.Add(-time.Hour)},
+		{ID: "s4", IMSI: imsiOwn, TenantID: 10, NASIdentifier: "ap-nostart"},
+	}
+	ha := e.handler(t, "a@example.com")
+	for _, q := range []string{"from=2026-12-01T10:00", "imsi=" + imsiOwn + "&from=2026-12-01T10:00"} {
+		body := get(ha, "/sessions?"+q).Body.String()
+		mustContain(t, body, "ap-01", "開始の条件を消す")
+		mustNotContain(t, body, "ap-other", "ap-early", "ap-nostart")
+	}
+	if w := get(ha, "/sessions?imsi="+imsiOther+"&from=2026-12-01T10:00"); w.Code != 404 {
+		t.Errorf("other imsi = %d", w.Code)
+	}
 }

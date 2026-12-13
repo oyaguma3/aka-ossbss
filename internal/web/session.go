@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
@@ -17,24 +19,114 @@ import (
 // sessionsPerPage はセッションの一覧の 1 ページの件数。
 const sessionsPerPage = 100
 
+// 「開始」の日時で絞るとき（画面の改修の UI7）の読み方。aka-radius の口はテナントか IMSI でしか絞れず、期限の早い順に前向きに
+// しか読めないので、aka-ossbss が続きを読み進めながら、開始の日時が範囲に入るものだけを拾う。
+const (
+	// sessionScanChunk は下流から 1 回に読む件数（aka-radius の口の上限）。
+	sessionScanChunk = 1000
+	// sessionScanChunks は 1 回の表示で下流を読む回数の上限（合わせて 5,000 件）。届いたら、そこまでに見つけた分を出して
+	// 「次のページ」で続きを探させる。
+	sessionScanChunks = 5
+)
+
 type sessionListData struct {
 	// Staff はテナントの選択と、テナントの列を出すか（C・D）。
 	Staff   bool
 	IMSIs   string
 	Filter  tenantFilter
 	Tenants tenantInfo
-	Rows    []provisioner.Session
+	// Time は「開始」の日時の範囲の絞り込み。
+	Time timeRange
+	Rows []provisioner.Session
 	// Queried は条件を指定して読んだか（C・D は条件がなければ読まない）。
 	Queried bool
-	// Cursor は続きの位置（aka-radius の nextCursor）。Pager は「先頭へ」と「次のページ」（aka-radius の口は前向きにしか読めない）。
+	// Cursor は続きの位置（aka-radius の nextCursor）。Skip は、「開始」で絞るときに、その位置から読んだ下流の 1 回分の中で
+	// 読み飛ばす件数（前のページまでに見た分）。Pager は「先頭へ」と「次のページ」（aka-radius の口は前向きにしか読めない）。
 	Cursor string
+	Skip   int
 	Pager  pager
-	Error  string
+	// Scanned は「開始」で絞るときに下流から読んで確かめた件数、ScanLimited は読む件数の上限に届いて、続きを残したか。
+	Scanned     int
+	ScanLimited bool
+	Error       string
 }
 
 // query は一覧の条件の URL の値（ページ送りの URL に付ける）。
 func (d sessionListData) query() url.Values {
-	return url.Values{"imsi": {d.IMSIs}, "tenant": {d.Filter.Value}}
+	return d.Time.addTo(url.Values{"imsi": {d.IMSIs}, "tenant": {d.Filter.Value}})
+}
+
+// ScanMax は、「開始」で絞るときに 1 回の表示で下流から読む件数の上限。
+func (d sessionListData) ScanMax() int { return sessionScanChunk * sessionScanChunks }
+
+// StartCleared は「開始」の条件だけを外した一覧の URL。
+func (d sessionListData) StartCleared() string {
+	return listURL("/sessions", url.Values{"imsi": {d.IMSIs}, "tenant": {d.Filter.Value}}, "", "")
+}
+
+// sessionPos は「開始」で絞るときの続きの位置。cursor から読んだ下流の 1 回分の中の、skip 件目から先。
+type sessionPos struct {
+	cursor string
+	skip   int
+}
+
+// url は、この位置から続きを読む一覧の URL を返す。
+func (p sessionPos) url(q url.Values) string {
+	v := url.Values{}
+	for k, vals := range q {
+		v[k] = vals
+	}
+	if p.skip > 0 {
+		v.Set("skip", strconv.Itoa(p.skip))
+	}
+	if p.cursor == "" {
+		return listURL("/sessions", v, "", "")
+	}
+	return listURL("/sessions", v, "cursor", p.cursor)
+}
+
+// sessionScan は「開始」で絞って読んだ 1 ページ。
+type sessionScan struct {
+	rows []provisioner.Session
+	// next は次のページの位置（なければ nil）。
+	next *sessionPos
+	// scanned は下流から読んで確かめた件数。limited は、読む件数の上限に届いて止めたか（続きに合うものがあるかは分からない）。
+	scanned int
+	limited bool
+}
+
+// scanSessions は、位置 pos から下流のセッションを読み進め、match に合うものを 1 ページ分（sessionsPerPage 件）集める。
+// 1 ページが埋まった後も、次のページがあるかを知るために、合うものをもう 1 件見つけるまで読む。下流を読むのは
+// sessionScanChunks 回まで。
+func (h *Handler) scanSessions(ctx context.Context, base provisioner.SessionParams, pos sessionPos, match func(provisioner.Session) bool) (sessionScan, error) {
+	var out sessionScan
+	for range sessionScanChunks {
+		base.Cursor, base.Limit = pos.cursor, sessionScanChunk
+		l, err := h.pv.Sessions(ctx, base)
+		if err != nil {
+			return sessionScan{}, err
+		}
+		for i := min(pos.skip, len(l.Items)); i < len(l.Items); i++ {
+			out.scanned++
+			if !match(l.Items[i]) {
+				continue
+			}
+			if len(out.rows) == sessionsPerPage {
+				// 次のページの最初の 1 件。次はここから読む。
+				out.next = &sessionPos{cursor: pos.cursor, skip: i}
+				out.scanned--
+				return out, nil
+			}
+			out.rows = append(out.rows, l.Items[i])
+		}
+		if l.NextCursor == "" {
+			return out, nil
+		}
+		pos = sessionPos{cursor: l.NextCursor}
+	}
+	// 上限まで読んだ。続きは、読み終えた所から。
+	out.next, out.limited = &pos, true
+	return out, nil
 }
 
 // readIMSIList はカンマ区切りの IMSI を読む（重なりを除く）。正しくなければ文を返す。
@@ -61,6 +153,16 @@ func readIMSIList(v string) ([]string, string) {
 func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d := sessionListData{Staff: isStaff(r), IMSIs: strings.TrimSpace(q.Get("imsi")), Cursor: q.Get("cursor")}
+	tr, timeMsg := readTimeRange(q)
+	d.Time = tr
+	skipOK := true
+	if v := q.Get("skip"); v != "" {
+		// skip は「開始」で絞るときだけの値（下流の 1 回分の中の位置）。
+		n, err := strconv.Atoi(v)
+		if skipOK = err == nil && n >= 1 && n < sessionScanChunk && len(v) <= 3 && tr.Set(); skipOK {
+			d.Skip = n
+		}
+	}
 	t, err := h.tenants(r)
 	if err != nil {
 		h.dbUnavailable(w, r, err)
@@ -75,7 +177,9 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 		d.Error = "テナントの指定が正しくありません。"
 	case msg != "":
 		d.Error = msg
-	case d.Cursor != "" && !cursorPattern.MatchString(d.Cursor):
+	case timeMsg != "":
+		d.Error = timeMsg
+	case d.Cursor != "" && !cursorPattern.MatchString(d.Cursor), !skipOK:
 		d.Error = msgBadPos
 	case d.Staff && len(imsis) > 0 && !f.All:
 		d.Error = "テナントか IMSI のどちらか一方で絞ってください。"
@@ -85,7 +189,7 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Pager.ForwardOnly = true
-	if d.Cursor != "" {
+	if d.Cursor != "" || d.Skip > 0 {
 		d.Pager.First = listURL("/sessions", d.query(), "", "")
 	}
 	a := userFrom(r.Context()).Actor()
@@ -111,12 +215,26 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusOK, "sessions", "セッション", d)
 		return
 	}
+	// A・B には、自分のテナントの刻印のセッションだけを出す（IMSI で絞ったときも、他のテナントのネットワークからの接続は出さない）。
+	visible := func(s provisioner.Session) bool { return !a.Role.TenantScoped() || s.TenantID == a.TenantID }
+	if tr.Set() {
+		// 「開始」で絞る: 続きを読み進めて、開始の日時が範囲に入るものだけを 1 ページ分集める。
+		sc, err := h.scanSessions(r.Context(), p, sessionPos{cursor: d.Cursor, skip: d.Skip},
+			func(s provisioner.Session) bool { return visible(s) && tr.contains(s.StartTime) })
+		if err != nil {
+			h.sessionsFailed(w, r, d, err)
+			return
+		}
+		d.Queried, d.Rows, d.Scanned, d.ScanLimited = true, sc.rows, sc.scanned, sc.limited
+		if sc.next != nil {
+			d.Pager.Next = sc.next.url(d.query())
+		}
+		h.render(w, r, http.StatusOK, "sessions", "セッション", d)
+		return
+	}
 	l, err := h.pv.Sessions(r.Context(), p)
 	if err != nil {
-		h.log.Warn("list sessions", "error", err)
-		fail := h.apiError(r, err, "")
-		d.Error = fail.Message
-		h.render(w, r, fail.Status, "sessions", "セッション", d)
+		h.sessionsFailed(w, r, d, err)
 		return
 	}
 	d.Queried = true
@@ -124,11 +242,17 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 		d.Pager.Next = listURL("/sessions", d.query(), "cursor", l.NextCursor)
 	}
 	for _, s := range l.Items {
-		// A・B には、自分のテナントの刻印のセッションだけを出す（IMSI で絞ったときも、他のテナントのネットワークからの接続は出さない）。
-		if a.Role.TenantScoped() && s.TenantID != a.TenantID {
-			continue
+		if visible(s) {
+			d.Rows = append(d.Rows, s)
 		}
-		d.Rows = append(d.Rows, s)
 	}
 	h.render(w, r, http.StatusOK, "sessions", "セッション", d)
+}
+
+// sessionsFailed は、下流からセッションを読めなかったときの画面を出す。
+func (h *Handler) sessionsFailed(w http.ResponseWriter, r *http.Request, d sessionListData, err error) {
+	h.log.Warn("list sessions", "error", err)
+	fail := h.apiError(r, err, "")
+	d.Error = fail.Message
+	h.render(w, r, fail.Status, "sessions", "セッション", d)
 }
