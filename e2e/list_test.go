@@ -26,12 +26,16 @@ func TestListScroll(t *testing.T) {
 	const aligned = `(() => { const f = document.querySelector(%q); if (!f) return "no form";
 		const c = f.querySelector('input:not([type=hidden]), select').getBoundingClientRect(), b = f.querySelector('button[type="submit"]').getBoundingClientRect();
 		return Math.abs(b.top - c.top) < 0.6 && Math.abs(b.bottom - c.bottom) < 0.6 ? "ok" : "top " + (b.top - c.top) + " bottom " + (b.bottom - c.bottom); })()`
-	// 欄の多い絞り込みの行は窓の幅で折り返すので、ボタンと同じ行にある入力欄（いちばん近いもの）と比べる。
+	// 欄の多い絞り込みの行は、窓の幅と字の幅によって折り返す（ボタンだけが次の行に落ちることもある）。
+	// 測る間だけ行を折り返さない形にして、ボタンと、同じ行のいちばん近い入力欄を比べる（スクリプトから style を書くのは CSP が許す）。
 	const alignedInRow = `(() => { const f = document.querySelector(%q); if (!f) return "no form";
-		const b = f.querySelector('button[type="submit"]').getBoundingClientRect(); let best = null;
+		const btn = f.querySelector('button[type="submit"]'), row = btn.closest('.flex-wrap') || f, wrap = row.style.flexWrap;
+		row.style.flexWrap = "nowrap";
+		const b = btn.getBoundingClientRect(); let best = null;
 		for (const e of f.querySelectorAll('input:not([type=hidden]), select')) { const c = e.getBoundingClientRect();
 			if (Math.min(b.bottom, c.bottom) - Math.max(b.top, c.top) < c.height / 2) continue;
 			if (!best || Math.abs(b.left - c.right) < Math.abs(b.left - best.right)) best = c; }
+		row.style.flexWrap = wrap;
 		if (!best) return "no field in the row of the button";
 		return Math.abs(b.top - best.top) < 0.6 && Math.abs(b.bottom - best.bottom) < 0.6 ? "ok" : "top " + (b.top - best.top) + " bottom " + (b.bottom - best.bottom); })()`
 	admin.do("open the tenants", open(ops+"/tenants"), visible(`form[hx-post="/tenants"]`))
@@ -48,7 +52,7 @@ func TestListScroll(t *testing.T) {
 	admin.waitEval("the filter button is aligned with the conditions", fmt.Sprintf(alignedInRow, `form[action="/audit"]`), "ok")
 
 	admin.do("open the audit log", open(ops+"/audit"), visible(`table`))
-	admin.waitEval("the filter button is aligned", fmt.Sprintf(aligned, `form[action="/audit"]`), "ok")
+	admin.waitEval("the filter button is aligned", fmt.Sprintf(alignedInRow, `form[action="/audit"]`), "ok")
 	// スクリプトが表の箱を包み、バーを足している。バーは、表がはみ出しているときだけ出す（はみ出すかは行の中身による）。
 	admin.waitEval("the script wraps the table", `(() => { const w = document.querySelector('.hscroll-wrap');
 		if (!w) return "no wrap";
