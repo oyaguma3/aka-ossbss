@@ -131,6 +131,24 @@ func (b *browser) waitText(want string) {
 	b.fail("wait for "+want, fmt.Errorf("the text did not appear (last error: %v)", last))
 }
 
+// waitEval は、JavaScript の式の値（文字列）が want になるまで待つ。
+func (b *browser) waitEval(what, expr, want string) {
+	b.t.Helper()
+	deadline := time.Now().Add(stepTimeout)
+	var got string
+	var last error
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(b.ctx, 5*time.Second)
+		got, last = chromedp.Run(ctx, chromedp.Evaluate[string](expr))
+		cancel()
+		if last == nil && got == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	b.fail(what, fmt.Errorf("got %q, want %q (last error: %v)", got, want, last))
+}
+
 // 操作の短い書き方（どれも CSS のセレクター）。
 func open(url string) chromedp.Action[chromedp.Void] { return chromedp.Navigate(url) }
 func visible(sel string) chromedp.Action[chromedp.Void] {
@@ -251,15 +269,24 @@ func newTenantAccount(t *testing.T, admin *browser, ops, cust, role string) (ten
 	return tenant, email, link
 }
 
-// openAccount は、システム管理者の画面で email のアカウントの詳細を開く。
+// openAccount は、システム管理者の画面で email のアカウントの詳細を開く。一覧は 50 件ずつなので、見つかるまで「次のページ」を
+// たどる（ページ送りの確かめを兼ねる）。
 func openAccount(t *testing.T, admin *browser, ops, email string) {
 	t.Helper()
-	admin.do("open the accounts again", open(ops+"/accounts"), visible(`#accounts`))
-	href := admin.eval("find the account", fmt.Sprintf(`(() => { const a = [...document.querySelectorAll('#accounts a')].find(a => a.innerText.trim() === %q); return a ? a.getAttribute("href") : ""; })()`, email))
-	if !strings.HasPrefix(href, "/accounts/") {
-		t.Fatalf("the link to the account = %q", href)
+	path := "/accounts"
+	for range 40 {
+		admin.do("open the accounts again", open(ops+path), visible(`#accounts`))
+		href := admin.eval("find the account", fmt.Sprintf(`(() => { const a = [...document.querySelectorAll('#accounts a')].find(a => a.innerText.trim() === %q); return a ? a.getAttribute("href") : ""; })()`, email))
+		if strings.HasPrefix(href, "/accounts/") {
+			admin.do("open the account", open(ops+href), visible(`#account`))
+			return
+		}
+		path = admin.eval("find the next page", `(() => { const a = document.querySelector('#accounts a[rel="next"]'); return a ? a.getAttribute("href") : ""; })()`)
+		if !strings.HasPrefix(path, "/accounts?") {
+			break
+		}
 	}
-	admin.do("open the account", open(ops+href), visible(`#account`))
+	t.Fatalf("the account %s is not in the list", email)
 }
 
 // confirmDialog は、詳細の画面のボタン（確認のダイアログつき）を押して確かめる操作。
