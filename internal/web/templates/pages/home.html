@@ -4,28 +4,29 @@
 <h1 class="text-2xl font-bold mb-4">ダッシュボード</h1>
 
 {{- with .Counts}}
+{{- /* 説明の文は折り返す（daisyUI の既定は 1 行。長い文で箱が幅に収まらず、箱の中に横スクロールのバーが出るため）。 */}}
 <div class="stats stats-vertical sm:stats-horizontal bg-base-100 shadow w-full mb-4">
   {{- if $.Data.Staff}}
   <div class="stat">
     <div class="stat-title">テナント</div>
     <div class="stat-value">{{if ge $.Data.Tenants 0}}{{$.Data.Tenants}}{{else}}-{{end}}</div>
-    <div class="stat-desc"><a class="link" href="/tenants">一覧へ</a></div>
+    <div class="stat-desc whitespace-normal"><a class="link whitespace-nowrap" href="/tenants">一覧へ</a></div>
   </div>
   {{- end}}
   <div class="stat">
     <div class="stat-title">加入者（台帳）</div>
     <div class="stat-value">{{.Total}}</div>
-    <div class="stat-desc">{{if $.Data.Staff}}すべてのテナント{{else}}自分のテナント{{end}}。削除済み {{.Deleted}} 件は除く。<a class="link" href="/subscribers">一覧へ</a></div>
+    <div class="stat-desc whitespace-normal">{{if $.Data.Staff}}すべてのテナント{{else}}自分のテナント{{end}}。削除済み {{.Deleted}} 件は除く。<a class="link whitespace-nowrap" href="/subscribers">一覧へ</a></div>
   </div>
   <div class="stat">
     <div class="stat-title">食い違い</div>
     <div class="stat-value">{{.Mismatch}}</div>
-    <div class="stat-desc">片側だけ・両側の状態が違う。<a class="link" href="/subscribers?mismatch=1">一覧へ</a></div>
+    <div class="stat-desc whitespace-normal">片側だけ・両側の状態が違う。<a class="link whitespace-nowrap" href="/subscribers?mismatch=1">一覧へ</a></div>
   </div>
   <div class="stat">
     <div class="stat-title">結果未確定</div>
     <div class="stat-value{{if .CheckNeeded}} text-warning{{end}}">{{.CheckNeeded}}</div>
-    <div class="stat-desc">下流の応答を受け取れなかった操作。5 分ごとに自動で再確認します。<a class="link" href="/subscribers?check=1">一覧へ</a></div>
+    <div class="stat-desc whitespace-normal">下流の応答を受け取れなかった操作。5 分ごとに自動で再確認します。<a class="link whitespace-nowrap" href="/subscribers?check=1">一覧へ</a></div>
   </div>
 </div>
 <div class="overflow-x-auto bg-base-100 rounded-box shadow mb-6">
