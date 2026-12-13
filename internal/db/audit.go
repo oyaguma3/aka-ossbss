@@ -75,6 +75,10 @@ type AuditQuery struct {
 	// Action が空でなければ、その操作だけ。ExcludeActions の操作は出さない。
 	Action         string
 	ExcludeActions []string
+	// From・To がゼロ値でなければ、その時刻から（From を含む）・その時刻の前まで（To を含まない）のものだけ。
+	From, To time.Time
+	// Actor が空でなければ、操作者のメールアドレスにその文字列を含むものだけ（大文字と小文字を区別しない）。
+	Actor string
 }
 
 // ListAudit は監査ログを新しい順（ID の降順）に、続きの位置 s から返す（s.Pos が 0 なら最新から）。
@@ -97,6 +101,15 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery, s Seek[int64]) ([]Audi
 	}
 	if q.Action != "" {
 		add("action = $%d", q.Action)
+	}
+	if !q.From.IsZero() {
+		add("time >= $%d", q.From)
+	}
+	if !q.To.IsZero() {
+		add("time < $%d", q.To)
+	}
+	if q.Actor != "" {
+		add("actor_email ILIKE $%d", likeContains(q.Actor))
 	}
 	if s.Pos != 0 {
 		add("id "+s.cmp(true)+" $%d", s.Pos)

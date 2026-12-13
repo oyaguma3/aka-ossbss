@@ -44,6 +44,8 @@ type fakeDB struct {
 	// ledgerErr を設定すると、台帳の書き込み（Apply）だけがそのエラーを返す。auditErr は監査ログの書き込みだけ。
 	ledgerErr, auditErr error
 	audit               []db.AuditEntry
+	// auditAt は監査ログの時刻（audit と同じ順。足りない分はゼロ値）。
+	auditAt []time.Time
 	// ジョブ（jobs_test.go）。
 	jobs       map[int64]*db.Job
 	jobDeleted map[int64][]string
@@ -799,12 +801,18 @@ func (f *fakeDB) ListAudit(_ context.Context, q db.AuditQuery, s db.Seek[int64])
 	var all []db.AuditRecord
 	for i := len(f.audit) - 1; i >= 0; i-- {
 		e, id := f.audit[i], int64(i+1)
+		var at time.Time
+		if i < len(f.auditAt) {
+			at = f.auditAt[i]
+		}
 		switch {
 		case q.NoTenant && e.TenantID != 0, !q.AllTenants && !q.NoTenant && e.TenantID != q.TenantID,
-			q.Action != "" && e.Action != q.Action, slices.Contains(q.ExcludeActions, e.Action):
+			q.Action != "" && e.Action != q.Action, slices.Contains(q.ExcludeActions, e.Action),
+			!q.From.IsZero() && at.Before(q.From), !q.To.IsZero() && !at.Before(q.To),
+			!strings.Contains(strings.ToLower(e.ActorEmail), strings.ToLower(q.Actor)):
 			continue
 		}
-		all = append(all, db.AuditRecord{ID: id, ActorEmail: e.ActorEmail, ActorRole: e.ActorRole, TenantID: e.TenantID,
+		all = append(all, db.AuditRecord{ID: id, Time: at, ActorEmail: e.ActorEmail, ActorRole: e.ActorRole, TenantID: e.TenantID,
 			Action: e.Action, Target: e.Target, Detail: e.Detail, TraceID: e.TraceID, Remote: e.Remote})
 	}
 	// 新しい順（ID の降順）の一覧。

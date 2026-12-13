@@ -21,7 +21,22 @@
       {{- end}}
     </select>
   </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">日時（から）</legend>
+    <input type="datetime-local" name="from" value="{{.Time.FromValue}}" class="input w-56">
+  </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">日時（まで）</legend>
+    <input type="datetime-local" name="to" value="{{.Time.ToValue}}" class="input w-56">
+  </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">操作者</legend>
+    <input name="actor" value="{{.Actor}}" maxlength="254" spellcheck="false" autocomplete="off" class="input w-56" placeholder="メールアドレスの一部">
+  </fieldset>
   <button type="submit" class="btn btn-outline mb-1">絞り込む</button>
+  {{- if .Filtered}}
+  <a href="/audit" class="link pb-3">条件を消す</a>
+  {{- end}}
 </form>
 
 {{template "alerts" (dict "Error" .Error)}}
@@ -38,7 +53,7 @@
   </table>
 </div>
 {{- else if not .Error}}
-<p>記録はありません。</p>
+<p>{{if .Filtered}}条件に合う記録はありません。{{else}}記録はありません。{{end}}</p>
 {{- end}}
 {{template "pager" .Pager}}
 {{- end}}

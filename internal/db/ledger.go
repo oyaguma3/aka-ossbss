@@ -611,8 +611,14 @@ func (f SubscriberFilter) where() (string, []any) {
 }
 
 // likePrefix は前方一致の LIKE のパターンを作る（IMSI の前方一致は数字だけなので、エスケープの要る文字は含まないが念のため除く）。
-func likePrefix(prefix string) string {
-	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
+func likePrefix(prefix string) string { return likeEscape(prefix) + "%" }
+
+// likeContains は部分一致の LIKE・ILIKE のパターンを作る。
+func likeContains(part string) string { return "%" + likeEscape(part) + "%" }
+
+// likeEscape は LIKE のパターンで意味を持つ文字（% と _ と \）を、その文字そのものとして扱わせる。
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
 // ListSubscribers は台帳の行を IMSI の順に、続きの位置 s から返す（s.Pos が空なら先頭から）。

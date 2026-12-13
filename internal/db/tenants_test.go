@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 )
@@ -258,14 +259,19 @@ func TestAuditList(t *testing.T) {
 	ta, _ := d.CreateTenant(ctx, "テナントA", Meta{})
 
 	// 監査ログの読み出し（新しい順、テナント・操作・続きの位置での絞り込み）。
+	var times []time.Time
 	for i, e := range []AuditEntry{
 		{ActorEmail: "c@example.com", ActorRole: authz.Operator, TenantID: ta.ID, Action: "subscriber.create", Target: "001010000000001", Detail: map[string]any{"amf": "8000"}},
 		{ActorEmail: "c@example.com", ActorRole: authz.Operator, Action: "client.create", Target: "#3", JobID: "j1"},
 		{ActorEmail: "a@example.com", ActorRole: authz.TenantUser, TenantID: ta.ID, Action: "policy.suspend", Target: "001010000000001", TraceID: "t3"},
 	} {
-		if id, at, err := d.InsertAudit(ctx, e); err != nil || id < 1 || at.IsZero() {
+		id, at, err := d.InsertAudit(ctx, e)
+		if err != nil || id < 1 || at.IsZero() {
 			t.Fatalf("%d: %d %v %v", i, id, at, err)
 		}
+		times = append(times, at)
+		// 時刻（now()）が次の行と同じにならないようにする。
+		time.Sleep(2 * time.Millisecond)
 	}
 	all, err := d.ListAudit(ctx, AuditQuery{AllTenants: true}, Seek[int64]{Limit: 10})
 	if err != nil || len(all) != 3 || all[0].Action != "policy.suspend" || all[0].TraceID != "t3" || all[0].ActorRole != authz.TenantUser ||
@@ -297,5 +303,38 @@ func TestAuditList(t *testing.T) {
 	}
 	if l, _ := d.ListAudit(ctx, AuditQuery{TenantID: ta.ID}, Seek[int64]{Pos: all[0].ID, Back: true, Limit: 10}); len(l) != 0 {
 		t.Errorf("newer than the newest = %+v", l)
+	}
+	// 日時の範囲（From は含む、To は含まない）と、操作者の部分一致（大文字と小文字を区別しない。% と _ はその文字として探す）。
+	for _, c := range []struct {
+		name string
+		q    AuditQuery
+		want []int64
+	}{
+		{"from", AuditQuery{AllTenants: true, From: times[1]}, []int64{all[0].ID, all[1].ID}},
+		{"to", AuditQuery{AllTenants: true, To: times[1]}, []int64{all[2].ID}},
+		{"from and to", AuditQuery{AllTenants: true, From: times[1], To: times[2]}, []int64{all[1].ID}},
+		{"empty range", AuditQuery{AllTenants: true, From: times[2].Add(time.Second)}, nil},
+		{"actor", AuditQuery{AllTenants: true, Actor: "C@Example"}, []int64{all[1].ID, all[2].ID}},
+		{"actor in a tenant", AuditQuery{TenantID: ta.ID, Actor: "example.com"}, []int64{all[0].ID, all[2].ID}},
+		{"actor and time", AuditQuery{AllTenants: true, Actor: "c@", From: times[1]}, []int64{all[1].ID}},
+		{"actor with a percent sign", AuditQuery{AllTenants: true, Actor: "%"}, nil},
+		{"actor with an underscore", AuditQuery{AllTenants: true, Actor: "c_example"}, nil},
+		{"actor with a backslash", AuditQuery{AllTenants: true, Actor: `\`}, nil},
+	} {
+		l, err := d.ListAudit(ctx, c.q, Seek[int64]{Limit: 10})
+		var got []int64
+		for _, r := range l {
+			got = append(got, r.ID)
+		}
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s = %v, %v, want %v", c.name, got, err, c.want)
+		}
+	}
+	// 条件つきでも、続きの位置から両方向に読める。
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, Actor: "c@"}, Seek[int64]{Pos: all[1].ID, Limit: 10}); len(l) != 1 || l[0].ID != all[2].ID {
+		t.Errorf("actor, older = %+v", l)
+	}
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, From: times[0]}, Seek[int64]{Pos: all[2].ID, Back: true, Limit: 1}); len(l) != 1 || l[0].ID != all[1].ID {
+		t.Errorf("from, newer = %+v", l)
 	}
 }
