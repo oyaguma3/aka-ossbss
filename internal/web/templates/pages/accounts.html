@@ -10,7 +10,7 @@
 
   {{/* 作成は一覧の上に畳んで置く（UI8）。入力の誤りと、作成の直後（招待のリンク）では開く。招待のリンクは作成の欄のすぐ上に出す。 */ -}}
   {{template "invite-link" .InviteLink}}
-  <details id="account-create" class="collapse collapse-arrow bg-base-100 shadow mb-6"{{if or .Form.Errors .Form.Email .InviteLink}} open{{end}}>
+  <details id="account-create" class="collapse collapse-arrow bg-base-100 shadow mb-6 max-w-6xl"{{if or .Form.Errors .Form.Email .InviteLink}} open{{end}}>
     <summary class="collapse-title font-semibold">作成</summary>
     <div class="collapse-content">
       <form hx-post="/accounts" hx-target="#accounts" hx-swap="outerHTML" autocomplete="off">
@@ -54,13 +54,14 @@
   </form>
   {{- end}}
 
-  <div class="overflow-x-auto bg-base-100 rounded-box shadow mb-6">
+  {{template "pager" .Pager}}
+  <div class="overflow-x-auto bg-base-100 rounded-box shadow">
     <table class="table table-sm">
-      <thead><tr><th>メールアドレス</th><th>役割</th><th>テナント</th><th>状態</th>{{if .Login}}<th>ログイン</th>{{end}}<th>作成日時</th><th>作成者</th></tr></thead>
+      <thead><tr><th class="col-pin">メールアドレス</th><th>役割</th><th>テナント</th><th>状態</th>{{if .Login}}<th>ログイン</th>{{end}}<th>作成日時</th><th>作成者</th></tr></thead>
       <tbody>
         {{- range .Rows}}
         <tr>
-          <td>
+          <td class="whitespace-nowrap col-pin">
             {{- if .Manageable}}<a class="link" href="/accounts/{{.ID}}">{{.Email}}</a>{{else}}{{.Email}}{{end}}
             {{- if .Initial}} <span class="badge badge-outline badge-sm">最初のシステム管理者</span>{{end}}
             {{- if .Self}} <span class="badge badge-outline badge-sm">自分</span>{{end}}
@@ -80,6 +81,7 @@
       </tbody>
     </table>
   </div>
+  <div class="mb-6">{{template "pager" .Pager}}</div>
   {{- if and .Admin .Locks}}
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body">

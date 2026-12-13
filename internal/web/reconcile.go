@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/oyaguma3/aka-ossbss/internal/audit"
@@ -254,10 +253,10 @@ type reconcileDetailData struct {
 	Latest, CanManage bool
 	Counts            []db.FindingCount
 	Pending           int
-	// Findings はずれの一覧。Kind と Status は絞り込み、NextURL は次のページ。
+	// Findings はずれの一覧。Kind と Status は絞り込み、Pager はページ送り。
 	Findings     []db.Finding
 	Kind, Status string
-	NextURL      string
+	Pager        pager
 	Tenants      tenantInfo
 	// HasActions は、このページに対応できるずれがあるか。
 	HasActions     bool
@@ -355,7 +354,8 @@ func (h *Handler) newReconcileDetail(w http.ResponseWriter, r *http.Request, run
 	if _, ok := findingStatusLabels[d.Status]; !ok {
 		d.Status = ""
 	}
-	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+	// 続きの位置が正しくなければ、先頭のページを出す（定期の読み込みや対応の後の表示でも使うので、誤りにはしない）。
+	after, before, _ := readPos(q)
 	t, err := h.tenants(r)
 	if err != nil {
 		h.dbUnavailable(w, r, err)
@@ -377,19 +377,16 @@ func (h *Handler) newReconcileDetail(w http.ResponseWriter, r *http.Request, run
 			d.Pending += c.Count
 		}
 	}
-	rows, err := h.db.ReconcileFindings(ctx, db.FindingQuery{RunID: run.ID, Kind: d.Kind, Status: d.Status, AfterID: after, Limit: findingsPerPage + 1})
+	pg, err := readPage(after, before, findingsPerPage, func(s db.Seek[int64]) ([]db.Finding, error) {
+		return h.db.ReconcileFindings(ctx, db.FindingQuery{RunID: run.ID, Kind: d.Kind, Status: d.Status}, s)
+	})
 	if err != nil {
 		h.dbUnavailable(w, r, err)
 		return d, false
 	}
-	if len(rows) > findingsPerPage {
-		rows = rows[:findingsPerPage]
-		next, _ := url.Parse(d.FilterURL(d.Kind, d.Status))
-		v := next.Query()
-		v.Set("after", strconv.FormatInt(rows[len(rows)-1].ID, 10))
-		next.RawQuery = v.Encode()
-		d.NextURL = next.String()
-	}
+	rows := pg.Rows
+	d.Pager = pg.pager(fmt.Sprintf("/reconcile/%d", run.ID), url.Values{"kind": {d.Kind}, "status": {d.Status}},
+		func(f db.Finding) string { return idKey(f.ID) })
 	d.Findings = rows
 	for _, f := range rows {
 		d.HasActions = d.HasActions || d.Selectable(f)

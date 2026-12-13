@@ -31,8 +31,12 @@ func readTenantName(r *http.Request) (string, string) {
 
 const msgTenantNameUsed = "そのテナント名は既に使われています。"
 
+// tenantsPerPage はテナントの一覧の 1 ページの件数。
+const tenantsPerPage = 50
+
 type tenantsData struct {
 	Tenants []db.TenantSummary
+	Pager   pager
 	Name    string
 	// NameError は作成のフォームの名前の誤り。
 	NameError string
@@ -54,24 +58,32 @@ func (h *Handler) tenantList(w http.ResponseWriter, r *http.Request) {
 	if !h.requireTenantView(w, r) {
 		return
 	}
-	d := tenantsData{}
+	d, status := tenantsData{}, http.StatusOK
 	if r.URL.Query().Get("deleted") == "1" {
 		// 名前はクエリで受け取らない（任意の文を出させない）。
 		d.Message = "テナントを削除しました。"
 	}
-	h.renderTenants(w, r, http.StatusOK, d)
+	if _, _, ok := readPos(r.URL.Query()); !ok {
+		d.Error, status = msgBadPos, http.StatusBadRequest
+	}
+	h.renderTenants(w, r, status, d)
 }
 
-// renderTenants はテナントの一覧（htmx では一覧と作成のフォームの部分だけ）を返す。
+// renderTenants はテナントの一覧（htmx では一覧と作成のフォームの部分だけ）を返す。一覧は名前の順に 50 件ずつで、URL の
+// 続きの位置（テナントの ID）から読む（作成の後は URL に位置がないので、先頭のページになる。位置が正しくなくても先頭のページ）。
 func (h *Handler) renderTenants(w http.ResponseWriter, r *http.Request, status int, d tenantsData) {
+	after, before, _ := readPos(r.URL.Query())
 	ctx, cancel := dbContext(r)
-	list, err := h.db.TenantSummaries(ctx)
+	pg, err := readPage(after, before, tenantsPerPage, func(s db.Seek[int64]) ([]db.TenantSummary, error) {
+		return h.db.ListTenantSummaries(ctx, s)
+	})
 	cancel()
 	if err != nil {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	d.Tenants, d.CanManage = list, can(r, authz.TenantManage)
+	d.Tenants, d.CanManage = pg.Rows, can(r, authz.TenantManage)
+	d.Pager = pg.pager("/tenants", nil, func(t db.TenantSummary) string { return idKey(t.ID) })
 	h.renderPart(w, r, status, "tenants", "tenants-section", "テナント", d)
 }
 

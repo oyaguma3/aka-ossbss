@@ -25,46 +25,44 @@
 </form>
 
 {{template "alerts" (dict "Error" .Error)}}
+{{template "pager" .Pager}}
 {{- if .Rows}}
 <div class="overflow-x-auto bg-base-100 rounded-box shadow">
   <table class="table table-sm">
     <thead>
-      <tr><th>日時</th><th>操作者</th><th>接続元</th><th>操作</th><th>対象</th><th>テナント</th><th>内容</th><th>トレースID</th></tr>
+      <tr><th class="col-pin">日時</th><th>操作者</th><th>接続元</th><th>操作</th><th>対象</th><th>テナント</th></tr>
     </thead>
-    <tbody id="audit-rows">
+    <tbody>
       {{- range .Rows}}{{template "audit-row" (dict "Row" . "Tenants" $.Data.Tenants)}}{{end}}
     </tbody>
   </table>
 </div>
-{{template "audit-pager" .}}
 {{- else if not .Error}}
 <p>記録はありません。</p>
 {{- end}}
+{{template "pager" .Pager}}
 {{- end}}
 {{- end}}
 
+{{/* 1 件を 2 段で出す（画面仕様 §1.8）。1 段目は決まった長さの項目、2 段目は長くなる内容とトレースID を表の幅いっぱいに。
+     2 段目の中身は、表を横に動かしても画面の中に残す。 */}}
 {{define "audit-row" -}}
 {{- with .Row}}
+<tr class="border-b-0">
+  <td class="whitespace-nowrap col-pin">{{datetime .Time}}</td>
+  <td class="whitespace-nowrap">{{.ActorEmail}} <span class="text-sm text-base-content/60">{{.ActorRole.Label}}</span></td>
+  <td class="font-mono text-sm whitespace-nowrap">{{or .Remote "-"}}</td>
+  <td class="whitespace-nowrap">{{actionLabel .Action}}</td>
+  <td class="font-mono whitespace-nowrap">{{.Target}}</td>
+  <td class="whitespace-nowrap">{{$.Tenants.Name .TenantID}}</td>
+</tr>
 <tr>
-  <td class="whitespace-nowrap">{{datetime .Time}}</td>
-  <td>{{.ActorEmail}}<br><span class="text-sm text-base-content/60">{{.ActorRole.Label}}</span></td>
-  <td class="font-mono text-sm">{{or .Remote "-"}}</td>
-  <td>{{actionLabel .Action}}</td>
-  <td class="font-mono">{{.Target}}</td>
-  <td>{{$.Tenants.Name .TenantID}}</td>
-  <td><code class="break-all text-sm">{{detailText .Detail}}</code></td>
-  <td><code class="break-all text-sm">{{or .TraceID "-"}}</code></td>
+  <td colspan="6" class="pt-0">
+    <div class="audit-detail flex flex-wrap gap-x-6 gap-y-1 text-sm">
+      <span><span class="text-base-content/60">内容</span> <code class="break-all">{{detailText .Detail}}</code></span>
+      <span><span class="text-base-content/60">トレースID</span> <code class="break-all">{{or .TraceID "-"}}</code></span>
+    </div>
+  </td>
 </tr>
 {{- end}}
-{{- end}}
-
-{{define "audit-pager" -}}
-{{template "more-button" (dict "URL" (and .Next (printf "/audit?tenant=%s&action=%s&before=%d" .Filter.Value .Action .Next)))}}
-{{- end}}
-
-{{/* 「さらに古いものを表示」の応答。行を一覧の末尾に足し、ボタンを置き換える。tbody は表の外に単独では置けないので、template で包む。 */}}
-{{define "audit-more" -}}
-{{template "audit-pager" .}}
-{{template "alerts" (dict "Error" .Error)}}
-{{- if .Rows}}<template><tbody hx-swap-oob="beforeend:#audit-rows">{{range .Rows}}{{template "audit-row" (dict "Row" . "Tenants" $.Tenants)}}{{end}}</tbody></template>{{end}}
 {{- end}}

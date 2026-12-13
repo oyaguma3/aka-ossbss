@@ -615,11 +615,15 @@ func likePrefix(prefix string) string {
 	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
 }
 
-// ListSubscribers は台帳の行を IMSI の順に、after より後ろから limit 件まで返す。
-func (d *DB) ListSubscribers(ctx context.Context, f SubscriberFilter, after string, limit int) ([]Entry, error) {
+// ListSubscribers は台帳の行を IMSI の順に、続きの位置 s から返す（s.Pos が空なら先頭から）。
+func (d *DB) ListSubscribers(ctx context.Context, f SubscriberFilter, s Seek[string]) ([]Entry, error) {
 	where, args := f.where()
-	args = append(args, after, limit)
-	rows, err := d.Pool.Query(ctx, fmt.Sprintf("%s%s AND imsi > $%d ORDER BY imsi LIMIT $%d", entrySelect, where, len(args)-1, len(args)), args...)
+	if s.Pos != "" {
+		args = append(args, s.Pos)
+		where += fmt.Sprintf(" AND imsi %s $%d", s.cmp(false), len(args))
+	}
+	args = append(args, s.Limit)
+	rows, err := d.Pool.Query(ctx, fmt.Sprintf("%s%s ORDER BY imsi %s LIMIT $%d", entrySelect, where, s.order(false), len(args)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list subscribers: %w", err)
 	}
@@ -627,7 +631,7 @@ func (d *DB) ListSubscribers(ctx context.Context, f SubscriberFilter, after stri
 	if err != nil {
 		return nil, fmt.Errorf("list subscribers: %w", err)
 	}
-	return out, nil
+	return arrange(s, out), nil
 }
 
 // CountSubscribers は絞り込みに当たる台帳の行の数を返す。

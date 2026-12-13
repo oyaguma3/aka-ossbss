@@ -15,6 +15,8 @@
   {{- /* URL に内容のハッシュを付ける（途中のキャッシュに古い版が残っていても使われないように）。 */}}
   <link rel="stylesheet" href="{{asset "app.css"}}">
   <script src="{{asset "htmx.min.js"}}" defer></script>
+  {{- /* 一覧の表の横スクロールのバーを画面の下の端に貼り付ける（動かなければ、表の下の端のバーのまま）。 */}}
+  <script src="{{asset "tablescroll.js"}}" defer></script>
 </head>
 <body class="min-h-screen bg-base-200 flex flex-col">
   <header class="navbar bg-base-100 shadow-sm px-4 gap-2">
@@ -50,7 +52,8 @@
     </ul>
   </nav>
   {{- end}}
-  <main class="container mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+  {{- /* 一覧のページは幅の上限を外し、画面の幅いっぱいに使う（横スクロールが要る場面を減らす。画面仕様 §1.8）。 */}}
+  <main class="{{if .Wide}}w-full{{else}}container mx-auto w-full max-w-6xl{{end}} flex-1 px-4 py-6">
     {{template "content" .}}
   </main>
   <footer class="footer footer-center p-4 text-base-content/60 text-sm">

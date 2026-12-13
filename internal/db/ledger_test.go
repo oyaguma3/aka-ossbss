@@ -278,9 +278,9 @@ func TestLedgerDB(t *testing.T) {
 	if err := with("001010000000012", func(l Ledger) error { return l.Apply(Change{Kind: ChangeDelete, Side: SideVecgen}) }); err != nil {
 		t.Fatal(err)
 	}
-	imsis := func(f SubscriberFilter, after string, limit int) string {
+	imsis := func(f SubscriberFilter, pos string, back bool, limit int) string {
 		t.Helper()
-		l, err := d.ListSubscribers(ctx, f, after, limit)
+		l, err := d.ListSubscribers(ctx, f, Seek[string]{Pos: pos, Back: back, Limit: limit})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,23 +296,29 @@ func TestLedgerDB(t *testing.T) {
 	}
 	for _, c := range []struct {
 		f     SubscriberFilter
-		after string
+		pos   string
+		back  bool
 		limit int
 		want  string
 	}{
-		{SubscriberFilter{}, "", 10, "001,010,011 n=3"},
-		{SubscriberFilter{}, "001010000000001", 1, "010 n=3"},
-		{SubscriberFilter{TenantID: ta.ID}, "", 10, "001,010 n=2"},
-		{SubscriberFilter{Prefix: "00101000000001"}, "", 10, "010,011 n=2"},
-		{SubscriberFilter{VecgenState: StateInactive}, "", 10, "001 n=1"},
-		{SubscriberFilter{RadiusState: FilterAbsent}, "", 10, "010,011 n=2"},
-		{SubscriberFilter{SourceID: "vecgen"}, "", 10, "001 n=1"},
-		{SubscriberFilter{Mismatch: true}, "", 10, "001,010,011 n=3"},
-		{SubscriberFilter{Deleted: true}, "", 10, "012 n=1"},
-		{SubscriberFilter{CheckNeeded: true}, "", 10, " n=0"},
+		{SubscriberFilter{}, "", false, 10, "001,010,011 n=3"},
+		{SubscriberFilter{}, "001010000000001", false, 1, "010 n=3"},
+		// 後ろ向き: 位置より前の行を、位置に近い側から limit 件、IMSI の順で返す。
+		{SubscriberFilter{}, "001010000000011", true, 10, "001,010 n=3"},
+		{SubscriberFilter{}, "001010000000011", true, 1, "010 n=3"},
+		{SubscriberFilter{}, "001010000000001", true, 10, " n=3"},
+		{SubscriberFilter{TenantID: ta.ID}, "001010000000011", true, 10, "001,010 n=2"},
+		{SubscriberFilter{TenantID: ta.ID}, "", false, 10, "001,010 n=2"},
+		{SubscriberFilter{Prefix: "00101000000001"}, "", false, 10, "010,011 n=2"},
+		{SubscriberFilter{VecgenState: StateInactive}, "", false, 10, "001 n=1"},
+		{SubscriberFilter{RadiusState: FilterAbsent}, "", false, 10, "010,011 n=2"},
+		{SubscriberFilter{SourceID: "vecgen"}, "", false, 10, "001 n=1"},
+		{SubscriberFilter{Mismatch: true}, "", false, 10, "001,010,011 n=3"},
+		{SubscriberFilter{Deleted: true}, "", false, 10, "012 n=1"},
+		{SubscriberFilter{CheckNeeded: true}, "", false, 10, " n=0"},
 	} {
-		if got := imsis(c.f, c.after, c.limit); got != c.want {
-			t.Errorf("list %+v after %q = %s, want %s", c.f, c.after, got, c.want)
+		if got := imsis(c.f, c.pos, c.back, c.limit); got != c.want {
+			t.Errorf("list %+v pos %q back %v = %s, want %s", c.f, c.pos, c.back, got, c.want)
 		}
 	}
 	if src, err := d.SubscriberSources(ctx, 0); err != nil || !slices.Equal(src, []string{"vecgen"}) {

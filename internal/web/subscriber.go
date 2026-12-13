@@ -31,24 +31,15 @@ type listQuery struct {
 	Mismatch, Deleted, CheckNeeded                   bool
 }
 
-// URL は、この絞り込みで cursor から始まる一覧の URL を返す。
-func (q listQuery) URL(cursor string) string {
-	v := url.Values{}
-	for k, s := range map[string]string{"prefix": q.Prefix, "tenant": q.Tenant, "vecgen": q.VecgenState, "radius": q.RadiusState,
-		"source": q.Source, "cursor": cursor} {
-		if s != "" {
-			v.Set(k, s)
-		}
-	}
+// values は、この絞り込みの URL の値を返す（ページ送りの URL に付ける）。
+func (q listQuery) values() url.Values {
+	v := url.Values{"prefix": {q.Prefix}, "tenant": {q.Tenant}, "vecgen": {q.VecgenState}, "radius": {q.RadiusState}, "source": {q.Source}}
 	for k, b := range map[string]bool{"mismatch": q.Mismatch, "deleted": q.Deleted, "check": q.CheckNeeded} {
 		if b {
 			v.Set(k, "1")
 		}
 	}
-	if len(v) == 0 {
-		return "/subscribers"
-	}
-	return "/subscribers?" + v.Encode()
+	return v
 }
 
 // subscriberRow は一覧の 1 行（台帳と、一括取得で読んだ下流）。
@@ -66,15 +57,15 @@ type subscriberListData struct {
 	Staff                      bool
 	CanVecgenNew, CanRadiusNew bool
 	// BulkURL はテナント全員の一括変更の入口（テナントの管理者だけ。運用担当・システム管理者はテナントの詳細から）。
-	BulkURL      string
-	Query        listQuery
-	Filter       tenantFilter
-	Tenants      tenantInfo
-	Sources      []string
-	States       []string
-	Rows         []subscriberRow
-	Total        int64
-	Cursor, Next string
+	BulkURL string
+	Query   listQuery
+	Filter  tenantFilter
+	Tenants tenantInfo
+	Sources []string
+	States  []string
+	Rows    []subscriberRow
+	Total   int64
+	Pager   pager
 	// FetchError は、下流を読めず一部の列を出せなかったときの文。
 	FetchError string
 	Error      string
@@ -104,8 +95,8 @@ var filterStates = []string{db.StateActive, db.StateInactive, db.StateTerminated
 func (h *Handler) subscribers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d := subscriberListData{Staff: isStaff(r), CanVecgenNew: can(r, authz.VecgenRegister), CanRadiusNew: can(r, authz.RadiusRegister),
-		BulkURL: tenantBulkURL(r),
-		Cursor:  q.Get("cursor"), States: filterStates}
+		BulkURL: tenantBulkURL(r), States: filterStates}
+	after, before := q.Get("after"), q.Get("before")
 	t, err := h.tenants(r)
 	if err != nil {
 		h.dbUnavailable(w, r, err)
@@ -121,8 +112,8 @@ func (h *Handler) subscribers(w http.ResponseWriter, r *http.Request) {
 		d.Error = "テナントの指定が正しくありません。"
 	case msg != "":
 		d.Error = msg
-	case d.Cursor != "" && !imsiPattern.MatchString(d.Cursor):
-		d.Error = "ページの位置の指定が正しくありません。"
+	case after != "" && before != "", after != "" && !imsiPattern.MatchString(after), before != "" && !imsiPattern.MatchString(before):
+		d.Error = msgBadPos
 	}
 	if d.Error != "" {
 		h.render(w, r, http.StatusBadRequest, "subscribers", "加入者", d)
@@ -130,7 +121,9 @@ func (h *Handler) subscribers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx, cancel := dbContext(r)
-	rows, err := h.db.ListSubscribers(ctx, df, d.Cursor, subscribersPerPage+1)
+	pg, err := readPage(after, before, subscribersPerPage, func(s db.Seek[string]) ([]db.Entry, error) {
+		return h.db.ListSubscribers(ctx, df, s)
+	})
 	if err == nil {
 		d.Total, err = h.db.CountSubscribers(ctx, df)
 	}
@@ -142,12 +135,9 @@ func (h *Handler) subscribers(w http.ResponseWriter, r *http.Request) {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	if len(rows) > subscribersPerPage {
-		rows = rows[:subscribersPerPage]
-		d.Next = rows[len(rows)-1].IMSI
-	}
-	d.Rows = make([]subscriberRow, len(rows))
-	for i, e := range rows {
+	d.Pager = pg.pager("/subscribers", lq.values(), func(e db.Entry) string { return e.IMSI })
+	d.Rows = make([]subscriberRow, len(pg.Rows))
+	for i, e := range pg.Rows {
 		d.Rows[i] = subscriberRow{Entry: e}
 	}
 	d.FetchError = h.fillRows(r, d.Rows, d.Staff)

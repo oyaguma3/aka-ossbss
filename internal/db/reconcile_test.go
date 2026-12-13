@@ -71,15 +71,25 @@ func TestReconcileRuns(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	all, err := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID, Limit: 10})
+	all, err := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID}, Seek[int64]{Limit: 10})
 	if err != nil || len(all) != 3 || all[0].TenantID != 10 || all[0].Side != SideVecgen || all[2].LedgerVal != "active" {
 		t.Fatalf("findings = %+v, %v", all, err)
 	}
-	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID, Kind: FindingStateDiff, Limit: 10}); len(got) != 1 || got[0].IMSI != b {
+	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID, Kind: FindingStateDiff}, Seek[int64]{Limit: 10}); len(got) != 1 || got[0].IMSI != b {
 		t.Errorf("by kind = %+v", got)
 	}
-	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID, Status: FindingPending, AfterID: all[0].ID, Limit: 10}); len(got) != 1 || got[0].ID != all[1].ID {
+	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID, Status: FindingPending}, Seek[int64]{Pos: all[0].ID, Limit: 10}); len(got) != 1 || got[0].ID != all[1].ID {
 		t.Errorf("by status after = %+v", got)
+	}
+	// 後ろ向き: 位置より前の行を、位置に近い側から、ID の順で返す。
+	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID}, Seek[int64]{Pos: all[2].ID, Back: true, Limit: 10}); len(got) != 2 || got[0].ID != all[0].ID || got[1].ID != all[1].ID {
+		t.Errorf("before = %+v", got)
+	}
+	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID}, Seek[int64]{Pos: all[2].ID, Back: true, Limit: 1}); len(got) != 1 || got[0].ID != all[1].ID {
+		t.Errorf("before, limit 1 = %+v", got)
+	}
+	if got, _ := d.ReconcileFindings(ctx, FindingQuery{RunID: r.ID, Status: FindingPending}, Seek[int64]{Pos: all[0].ID, Back: true, Limit: 10}); len(got) != 0 {
+		t.Errorf("before the first = %+v", got)
 	}
 	if got, err := d.ReconcileFinding(ctx, all[0].ID); err != nil || got.IMSI != a {
 		t.Errorf("finding = %+v, %v", got, err)

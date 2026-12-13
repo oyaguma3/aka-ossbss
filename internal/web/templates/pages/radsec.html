@@ -28,14 +28,14 @@
   <div class="card-body overflow-x-auto">
     <p class="text-sm text-base-content/60">RadSec を有効にしたテナントです。有効にするには、<a class="link" href="/tenants">テナント</a>の詳細から RadSec の画面を開きます。</p>
     <table class="table table-sm">
-      <thead><tr><th>テナント</th><th>slug</th><th>ポート</th><th>配置</th><th>AP・グループ</th><th>版</th><th>状態</th></tr></thead>
+      <thead><tr><th class="col-pin">テナント</th><th>slug</th><th>ポート</th><th>配置</th><th>AP・グループ</th><th>版</th><th>状態</th></tr></thead>
       <tbody>
         {{- range .Rows}}
         <tr>
-          <td><a class="link" href="/tenants/{{.TenantID}}/radsec">{{.TenantName}}</a></td>
+          <td class="col-pin"><a class="link" href="/tenants/{{.TenantID}}/radsec">{{.TenantName}}</a></td>
           <td class="font-mono">{{.Slug}}</td>
           <td class="font-mono">{{.Port}}</td>
-          <td class="font-mono">{{range .Placements}}{{if not .Removing}}{{.Slot}}: {{.EdgeID}}{{if .Replaces}}（移動中）{{end}}<br>{{end}}{{end}}</td>
+          <td class="font-mono whitespace-nowrap">{{range .Placements}}{{if not .Removing}}{{.Slot}}: {{.EdgeID}}{{if .Replaces}}（移動中）{{end}}<br>{{end}}{{end}}</td>
           <td>{{.APs}}</td>
           <td class="font-mono">{{.Revision}}</td>
           <td>{{if .State.Failed}}<span class="badge badge-error badge-sm">{{.State.Label}}</span>{{else if or .State.Waiting .State.Unrequested}}<span class="badge badge-warning badge-sm">{{.State.Label}}</span>{{else}}<span class="badge badge-success badge-sm badge-outline">{{.State.Label}}</span>{{end}}</td>

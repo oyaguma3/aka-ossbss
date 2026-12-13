@@ -47,16 +47,16 @@ func (f *fakeDB) LatestFinishedReconcileRun(context.Context) (db.ReconcileRun, b
 	return db.ReconcileRun{}, false, nil
 }
 
-func (f *fakeDB) ReconcileFindings(_ context.Context, q db.FindingQuery) ([]db.Finding, error) {
+func (f *fakeDB) ReconcileFindings(_ context.Context, q db.FindingQuery, s db.Seek[int64]) ([]db.Finding, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []db.Finding
+	var all []db.Finding
 	for _, x := range f.findings {
-		if x.RunID == q.RunID && (q.Kind == "" || x.Kind == q.Kind) && (q.Status == "" || x.Status == q.Status) && x.ID > q.AfterID && len(out) < q.Limit {
-			out = append(out, x)
+		if x.RunID == q.RunID && (q.Kind == "" || x.Kind == q.Kind) && (q.Status == "" || x.Status == q.Status) {
+			all = append(all, x)
 		}
 	}
-	return out, nil
+	return seekSorted(all, s, false, func(x db.Finding) int64 { return x.ID }), nil
 }
 
 func (f *fakeDB) ReconcileFinding(_ context.Context, id int64) (db.Finding, error) {
@@ -410,13 +410,29 @@ func TestReconcileDetailPaging(t *testing.T) {
 	}
 	e.addRun(db.RunCompleted, fs...)
 	h := e.handler(t, "c@example.com")
+	// 先頭のページ: 次へ進める。前へは戻れない。ページ送りは表の上と下に出す。
 	body := get(h, "/reconcile/1").Body.String()
-	if !strings.Contains(body, "次のページ") || !strings.Contains(body, "after=50") || strings.Contains(body, fs[findingsPerPage].IMSI) {
+	if !strings.Contains(body, `href="/reconcile/1?after=50" rel="next"`) || strings.Contains(body, `rel="prev"`) || strings.Contains(body, fs[findingsPerPage].IMSI) ||
+		strings.Count(body, `aria-label="ページ送り"`) != 2 {
 		t.Errorf("first page")
 	}
+	// 次のページ: 前と先頭へ戻れる。次はない。絞り込みはページ送りの URL に残す。
 	body = get(h, "/reconcile/1?after=50").Body.String()
-	if strings.Contains(body, "次のページ") || !strings.Contains(body, fs[findingsPerPage].IMSI) {
+	if strings.Contains(body, `rel="next"`) || !strings.Contains(body, fs[findingsPerPage].IMSI) ||
+		!strings.Contains(body, `href="/reconcile/1?before=51" rel="prev"`) || !strings.Contains(body, `href="/reconcile/1">先頭へ`) {
 		t.Errorf("second page")
+	}
+	body = get(h, "/reconcile/1?status=fixed&after=50").Body.String()
+	mustContain(t, body, `href="/reconcile/1?before=51&amp;status=fixed" rel="prev"`, `href="/reconcile/1?status=fixed">先頭へ`)
+	// 前のページ: 先頭に届いたので、前へは戻れない。
+	body = get(h, "/reconcile/1?before=51").Body.String()
+	if !strings.Contains(body, fs[0].IMSI) || strings.Contains(body, fs[findingsPerPage].IMSI) || strings.Contains(body, `rel="prev"`) ||
+		!strings.Contains(body, `href="/reconcile/1?after=50" rel="next"`) {
+		t.Errorf("back to the first page")
+	}
+	// 位置が正しくなければ、先頭のページを出す。
+	if w := get(h, "/reconcile/1?after=x"); w.Code != 200 || !strings.Contains(w.Body.String(), fs[0].IMSI) {
+		t.Errorf("bad position = %d", w.Code)
 	}
 	// 残した数より多く見つけたときは知らせる。
 	e.db.runs[0].FindingsTotal = 20000

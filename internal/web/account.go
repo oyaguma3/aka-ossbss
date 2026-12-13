@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
@@ -45,6 +46,7 @@ type accountsData struct {
 	Filter  tenantFilter
 	Tenants tenantInfo
 	Rows    []accountRow
+	Pager   pager
 	Roles   []authz.Role
 	Form    accountForm
 	Message string
@@ -61,7 +63,11 @@ func accountFilter(f tenantFilter) db.AccountFilter {
 	return db.AccountFilter{All: f.All, NoTenant: f.None, TenantID: f.Tenant}
 }
 
-// loadAccounts はアカウントの一覧を集める。
+// accountsPerPage はアカウントの一覧の 1 ページの件数。
+const accountsPerPage = 50
+
+// loadAccounts はアカウントの一覧を集める。一覧はメールアドレスの順に 50 件ずつで、URL の続きの位置（アカウントの ID）から読む
+// （作成の後は URL に位置がないので、先頭のページになる）。
 func (h *Handler) loadAccounts(r *http.Request, d *accountsData) (int, string) {
 	d.Login = h.login != nil
 	t, err := h.tenants(r)
@@ -75,13 +81,21 @@ func (h *Handler) loadAccounts(r *http.Request, d *accountsData) (int, string) {
 	if !ok {
 		return http.StatusBadRequest, "テナントの指定が正しくありません。"
 	}
+	after, before, ok := readPos(r.URL.Query())
+	if !ok {
+		return http.StatusBadRequest, msgBadPos
+	}
 	ctx, cancel := dbContext(r)
-	list, err := h.db.Accounts(ctx, accountFilter(f))
+	pg, err := readPage(after, before, accountsPerPage, func(s db.Seek[int64]) ([]db.Account, error) {
+		return h.db.ListAccounts(ctx, accountFilter(f), s)
+	})
 	cancel()
 	if err != nil {
 		h.log.Error("accounts", "error", err)
 		return http.StatusServiceUnavailable, "データベースに接続できません。しばらくしてから開き直してください。"
 	}
+	list := pg.Rows
+	d.Pager = pg.pager("/accounts", url.Values{"tenant": {f.Value}}, func(a db.Account) string { return idKey(a.ID) })
 	u := userFrom(r.Context())
 	statuses, err := h.loginStatuses(r, list)
 	if err != nil {

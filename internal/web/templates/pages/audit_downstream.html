@@ -9,36 +9,40 @@
   操作者は aka-ossbss の利用者のメールアドレス、トレースID は aka-ossbss の監査ログと同じ値です。
 </p>
 {{template "alerts" (dict "Error" .Error)}}
+{{template "pager" .Pager}}
 {{- if .Rows}}
 <div class="overflow-x-auto bg-base-100 rounded-box shadow">
   <table class="table table-sm">
     <thead>
-      <tr><th>日時</th><th>操作者</th><th>管理クライアント</th><th>操作</th><th>対象</th><th>内容</th><th>トレースID</th></tr>
+      <tr><th class="col-pin">日時</th><th>操作者</th><th>管理クライアント</th><th>操作</th><th>対象</th></tr>
     </thead>
-    <tbody id="audit-rows">
+    <tbody>
       {{- range .Rows}}{{template "audit-row" .}}{{end}}
     </tbody>
   </table>
 </div>
-{{template "audit-pager" .}}
 {{- else if not .Error}}
 <p>記録はありません。</p>
 {{- end}}
+{{template "pager" .Pager}}
 {{- end}}
 {{- end}}
 
+{{/* 1 件を 2 段で出す（aka-ossbss の監査ログと同じ形。画面仕様 §1.8）。 */}}
 {{define "audit-row" -}}
-<tr><td class="whitespace-nowrap">{{datetime .Time}}</td><td>{{or .Operator "-"}}</td><td>{{or .MgmtClient "-"}}</td><td>{{actionLabel .Action}}</td>
-<td class="font-mono">{{.Target}}</td><td><code class="break-all text-sm">{{detailText .Detail}}</code></td><td><code class="break-all text-sm">{{.TraceID}}</code></td></tr>
-{{- end}}
-
-{{define "audit-pager" -}}
-{{template "more-button" (dict "URL" (and .Next (printf "/audit/%s?before=%s" .Source .Next)))}}
-{{- end}}
-
-{{/* 「さらに古いものを表示」の応答。行を一覧の末尾に足し、ボタンを置き換える。 */}}
-{{define "audit-more" -}}
-{{template "audit-pager" .}}
-{{template "alerts" (dict "Error" .Error)}}
-{{- if .Rows}}<template><tbody hx-swap-oob="beforeend:#audit-rows">{{range .Rows}}{{template "audit-row" .}}{{end}}</tbody></template>{{end}}
+<tr class="border-b-0">
+  <td class="whitespace-nowrap col-pin">{{datetime .Time}}</td>
+  <td class="whitespace-nowrap">{{or .Operator "-"}}</td>
+  <td class="whitespace-nowrap">{{or .MgmtClient "-"}}</td>
+  <td class="whitespace-nowrap">{{actionLabel .Action}}</td>
+  <td class="font-mono whitespace-nowrap">{{.Target}}</td>
+</tr>
+<tr>
+  <td colspan="5" class="pt-0">
+    <div class="audit-detail flex flex-wrap gap-x-6 gap-y-1 text-sm">
+      <span><span class="text-base-content/60">内容</span> <code class="break-all">{{detailText .Detail}}</code></span>
+      <span><span class="text-base-content/60">トレースID</span> <code class="break-all">{{or .TraceID "-"}}</code></span>
+    </div>
+  </td>
+</tr>
 {{- end}}

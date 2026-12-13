@@ -159,16 +159,62 @@ func match(e db.Entry, flt db.SubscriberFilter) bool {
 		e.Deleted() == flt.Deleted && (!flt.CheckNeeded || e.CheckNeeded)
 }
 
-func (f *fakeDB) ListSubscribers(_ context.Context, flt db.SubscriberFilter, after string, limit int) ([]db.Entry, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []db.Entry
-	for _, imsi := range slices.Sorted(maps.Keys(f.subs)) {
-		if e := f.subs[imsi]; imsi > after && match(e, flt) && len(out) < limit {
-			out = append(out, e)
+// seekSorted は、キーの昇順（desc なら降順）に並んだ行 all から、続きの位置 s の行を返す（db.Seek の読み方を偽の DB でなぞる）。
+func seekSorted[T any, K cmp.Ordered](all []T, s db.Seek[K], desc bool, key func(T) K) []T {
+	var zero K
+	var rows []T
+	for _, x := range all {
+		k := key(x)
+		after := k > s.Pos // 一覧の順で、位置より後ろか
+		if desc {
+			after = k < s.Pos
+		}
+		if s.Pos == zero || (k != s.Pos && after != s.Back) {
+			rows = append(rows, x)
 		}
 	}
-	return out, f.err
+	return cutRows(rows, s)
+}
+
+// seekByRow は、キーと別の順に並んだ行 all（テナントは名前の順、アカウントはメールアドレスの順で、キーは ID）から、続きの位置 s の
+// 行を返す。位置の行がなければ、行を返さない（DB と同じ）。
+func seekByRow[T any, K comparable](all []T, s db.Seek[K], key func(T) K) []T {
+	var zero K
+	if s.Pos != zero {
+		i := slices.IndexFunc(all, func(x T) bool { return key(x) == s.Pos })
+		switch {
+		case i < 0:
+			return nil
+		case s.Back:
+			all = all[:i]
+		default:
+			all = all[i+1:]
+		}
+	}
+	return cutRows(slices.Clone(all), s)
+}
+
+// cutRows は、位置に近い側から Limit 件を残す。
+func cutRows[T any, K comparable](rows []T, s db.Seek[K]) []T {
+	if len(rows) > s.Limit {
+		if s.Back {
+			return rows[len(rows)-s.Limit:]
+		}
+		return rows[:s.Limit]
+	}
+	return rows
+}
+
+func (f *fakeDB) ListSubscribers(_ context.Context, flt db.SubscriberFilter, s db.Seek[string]) ([]db.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var all []db.Entry
+	for _, imsi := range slices.Sorted(maps.Keys(f.subs)) {
+		if e := f.subs[imsi]; match(e, flt) {
+			all = append(all, e)
+		}
+	}
+	return seekSorted(all, s, false, func(e db.Entry) string { return e.IMSI }), f.err
 }
 func (f *fakeDB) CountSubscribers(_ context.Context, flt db.SubscriberFilter) (int64, error) {
 	f.mu.Lock()
@@ -592,14 +638,15 @@ func (f *fakeDB) summary(t db.Tenant) db.TenantSummary {
 	return s
 }
 
-func (f *fakeDB) TenantSummaries(context.Context) ([]db.TenantSummary, error) {
+func (f *fakeDB) ListTenantSummaries(_ context.Context, s db.Seek[int64]) ([]db.TenantSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []db.TenantSummary
+	var all []db.TenantSummary
 	for _, t := range f.tenants {
-		out = append(out, f.summary(t))
+		all = append(all, f.summary(t))
 	}
-	return out, f.err
+	slices.SortFunc(all, func(a, b db.TenantSummary) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
+	return seekByRow(all, s, func(t db.TenantSummary) int64 { return t.ID }), f.err
 }
 
 func (f *fakeDB) TenantSummary(_ context.Context, id int64) (db.TenantSummary, error) {
@@ -660,17 +707,21 @@ func (f *fakeDB) withTenantName(a db.Account) db.Account {
 	return a
 }
 
-func (f *fakeDB) Accounts(_ context.Context, flt db.AccountFilter) ([]db.Account, error) {
+func (f *fakeDB) ListAccounts(_ context.Context, flt db.AccountFilter, s db.Seek[int64]) ([]db.Account, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []db.Account
+	// 位置のアカウントは、絞り込みの外にあっても位置として使える（DB はメールアドレスを別に引く）ので、先に位置で切る。
+	var all []db.Account
 	for _, email := range slices.Sorted(maps.Keys(f.accounts)) {
-		a := f.accounts[email]
+		all = append(all, f.accounts[email])
+	}
+	var out []db.Account
+	for _, a := range seekByRow(all, db.Seek[int64]{Pos: s.Pos, Back: s.Back, Limit: len(all)}, func(a db.Account) int64 { return a.ID }) {
 		if flt.All || (flt.NoTenant && a.TenantID == 0) || (!flt.NoTenant && a.TenantID == flt.TenantID) {
 			out = append(out, f.withTenantName(a))
 		}
 	}
-	return out, f.err
+	return cutRows(out, s), f.err
 }
 
 func (f *fakeDB) AccountByID(_ context.Context, id int64) (db.Account, error) {
@@ -742,22 +793,20 @@ func (f *fakeDB) DeleteAccount(_ context.Context, id int64, from db.AccountState
 	return f.err
 }
 
-func (f *fakeDB) ListAudit(_ context.Context, q db.AuditQuery) ([]db.AuditRecord, error) {
+func (f *fakeDB) ListAudit(_ context.Context, q db.AuditQuery, s db.Seek[int64]) ([]db.AuditRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []db.AuditRecord
+	var all []db.AuditRecord
 	for i := len(f.audit) - 1; i >= 0; i-- {
 		e, id := f.audit[i], int64(i+1)
 		switch {
 		case q.NoTenant && e.TenantID != 0, !q.AllTenants && !q.NoTenant && e.TenantID != q.TenantID,
-			q.Action != "" && e.Action != q.Action, q.Before != 0 && id >= q.Before, slices.Contains(q.ExcludeActions, e.Action):
+			q.Action != "" && e.Action != q.Action, slices.Contains(q.ExcludeActions, e.Action):
 			continue
 		}
-		if len(out) == q.Limit {
-			break
-		}
-		out = append(out, db.AuditRecord{ID: id, ActorEmail: e.ActorEmail, ActorRole: e.ActorRole, TenantID: e.TenantID,
+		all = append(all, db.AuditRecord{ID: id, ActorEmail: e.ActorEmail, ActorRole: e.ActorRole, TenantID: e.TenantID,
 			Action: e.Action, Target: e.Target, Detail: e.Detail, TraceID: e.TraceID, Remote: e.Remote})
 	}
-	return out, f.err
+	// 新しい順（ID の降順）の一覧。
+	return seekSorted(all, s, true, func(a db.AuditRecord) int64 { return a.ID }), f.err
 }

@@ -51,10 +51,31 @@ func TestTenantManagement(t *testing.T) {
 	if _, err := d.CreateAccount(ctx, "u@example.com", authz.TenantUser, a.ID, "d@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	list, err := d.TenantSummaries(ctx)
+	list, err := d.ListTenantSummaries(ctx, Seek[int64]{Limit: 10})
 	if err != nil || len(list) != 2 || list[0].Name != "テナントA" || list[0].Subscribers != 1 || list[0].Accounts != 1 ||
 		list[1].Name != "テナント甲" || list[1].Subscribers != 0 || list[1].CreatedAt.IsZero() {
 		t.Errorf("summaries = %+v, %v", list, err)
+	}
+	// 続きの位置（テナントの ID。並びは名前と ID の組）。後ろ向きは位置より前の行を返す。位置のテナントがなければ行を返さない。
+	for i, c := range []struct {
+		s    Seek[int64]
+		want []int64
+	}{
+		{Seek[int64]{Limit: 1}, []int64{list[0].ID}},
+		{Seek[int64]{Pos: list[0].ID, Limit: 10}, []int64{list[1].ID}},
+		{Seek[int64]{Pos: list[1].ID, Limit: 10}, nil},
+		{Seek[int64]{Pos: list[1].ID, Back: true, Limit: 10}, []int64{list[0].ID}},
+		{Seek[int64]{Pos: list[0].ID, Back: true, Limit: 10}, nil},
+		{Seek[int64]{Pos: 999, Limit: 10}, nil},
+	} {
+		l, err := d.ListTenantSummaries(ctx, c.s)
+		var ids []int64
+		for _, x := range l {
+			ids = append(ids, x.ID)
+		}
+		if err != nil || !slices.Equal(ids, c.want) {
+			t.Errorf("%d: seek %+v = %v, %v, want %v", i, c.s, ids, err, c.want)
+		}
 	}
 	if s, err := d.TenantSummary(ctx, a.ID); err != nil || s.Accounts != 1 {
 		t.Errorf("summary = %+v, %v", s, err)
@@ -156,9 +177,9 @@ func TestAccountManagement(t *testing.T) {
 	if _, err := d.AccountByID(ctx, 999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing = %v", err)
 	}
-	all, _ := d.Accounts(ctx, AccountFilter{All: true})
-	none, _ := d.Accounts(ctx, AccountFilter{NoTenant: true})
-	inA, _ := d.Accounts(ctx, AccountFilter{TenantID: ta.ID})
+	all, _ := d.ListAccounts(ctx, AccountFilter{All: true}, Seek[int64]{Limit: 10})
+	none, _ := d.ListAccounts(ctx, AccountFilter{NoTenant: true}, Seek[int64]{Limit: 10})
+	inA, _ := d.ListAccounts(ctx, AccountFilter{TenantID: ta.ID}, Seek[int64]{Limit: 10})
 	emails := func(l []Account) []string {
 		var out []string
 		for _, a := range l {
@@ -169,6 +190,26 @@ func TestAccountManagement(t *testing.T) {
 	if !slices.Equal(emails(all), []string{"c@example.com", "u@example.com"}) || !slices.Equal(emails(none), []string{"c@example.com"}) ||
 		!slices.Equal(emails(inA), []string{"u@example.com"}) {
 		t.Errorf("accounts = %v / %v / %v", emails(all), emails(none), emails(inA))
+	}
+	// 続きの位置（アカウントの ID。並びはメールアドレス）。絞り込みと一緒にも使える。
+	for i, c := range []struct {
+		f    AccountFilter
+		s    Seek[int64]
+		want []string
+	}{
+		{AccountFilter{All: true}, Seek[int64]{Limit: 1}, []string{"c@example.com"}},
+		{AccountFilter{All: true}, Seek[int64]{Pos: all[0].ID, Limit: 10}, []string{"u@example.com"}},
+		{AccountFilter{All: true}, Seek[int64]{Pos: all[1].ID, Limit: 10}, nil},
+		{AccountFilter{All: true}, Seek[int64]{Pos: all[1].ID, Back: true, Limit: 10}, []string{"c@example.com"}},
+		{AccountFilter{All: true}, Seek[int64]{Pos: all[0].ID, Back: true, Limit: 10}, nil},
+		{AccountFilter{TenantID: ta.ID}, Seek[int64]{Pos: all[0].ID, Limit: 10}, []string{"u@example.com"}},
+		{AccountFilter{NoTenant: true}, Seek[int64]{Pos: all[1].ID, Back: true, Limit: 10}, []string{"c@example.com"}},
+		{AccountFilter{All: true}, Seek[int64]{Pos: 99999, Limit: 10}, nil},
+	} {
+		l, err := d.ListAccounts(ctx, c.f, c.s)
+		if err != nil || !slices.Equal(emails(l), c.want) {
+			t.Errorf("%d: %+v seek %+v = %v, %v, want %v", i, c.f, c.s, emails(l), err, c.want)
+		}
 	}
 
 	cur := AccountState{Role: authz.TenantUser, TenantID: ta.ID}
@@ -226,24 +267,35 @@ func TestAuditList(t *testing.T) {
 			t.Fatalf("%d: %d %v %v", i, id, at, err)
 		}
 	}
-	all, err := d.ListAudit(ctx, AuditQuery{AllTenants: true, Limit: 10})
+	all, err := d.ListAudit(ctx, AuditQuery{AllTenants: true}, Seek[int64]{Limit: 10})
 	if err != nil || len(all) != 3 || all[0].Action != "policy.suspend" || all[0].TraceID != "t3" || all[0].ActorRole != authz.TenantUser ||
 		all[2].Detail["amf"] != "8000" || all[1].TenantID != 0 || all[1].Detail == nil || all[1].JobID != "j1" {
 		t.Fatalf("all = %+v, %v", all, err)
 	}
-	if l, _ := d.ListAudit(ctx, AuditQuery{TenantID: ta.ID, Limit: 10}); len(l) != 2 {
+	if l, _ := d.ListAudit(ctx, AuditQuery{TenantID: ta.ID}, Seek[int64]{Limit: 10}); len(l) != 2 {
 		t.Errorf("tenant = %+v", l)
 	}
-	if l, _ := d.ListAudit(ctx, AuditQuery{NoTenant: true, Limit: 10}); len(l) != 1 || l[0].Action != "client.create" {
+	if l, _ := d.ListAudit(ctx, AuditQuery{NoTenant: true}, Seek[int64]{Limit: 10}); len(l) != 1 || l[0].Action != "client.create" {
 		t.Errorf("no tenant = %+v", l)
 	}
-	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, Action: "subscriber.create", Limit: 10}); len(l) != 1 {
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, Action: "subscriber.create"}, Seek[int64]{Limit: 10}); len(l) != 1 {
 		t.Errorf("action = %+v", l)
 	}
-	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, ExcludeActions: []string{"subscriber.create"}, Limit: 10}); len(l) != len(all)-1 {
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, ExcludeActions: []string{"subscriber.create"}}, Seek[int64]{Limit: 10}); len(l) != len(all)-1 {
 		t.Errorf("exclude = %+v", l)
 	}
-	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true, Before: all[0].ID, Limit: 1}); len(l) != 1 || l[0].ID != all[1].ID {
-		t.Errorf("before = %+v", l)
+	// 続きの位置: 一覧の順（新しい順）で「後ろ」は古い側。
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true}, Seek[int64]{Pos: all[0].ID, Limit: 1}); len(l) != 1 || l[0].ID != all[1].ID {
+		t.Errorf("older = %+v", l)
+	}
+	// 後ろ向き: 位置より新しいものを、位置に近い側から、新しい順で返す。
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true}, Seek[int64]{Pos: all[2].ID, Back: true, Limit: 10}); len(l) != 2 || l[0].ID != all[0].ID || l[1].ID != all[1].ID {
+		t.Errorf("newer = %+v", l)
+	}
+	if l, _ := d.ListAudit(ctx, AuditQuery{AllTenants: true}, Seek[int64]{Pos: all[2].ID, Back: true, Limit: 1}); len(l) != 1 || l[0].ID != all[1].ID {
+		t.Errorf("newer, limit 1 = %+v", l)
+	}
+	if l, _ := d.ListAudit(ctx, AuditQuery{TenantID: ta.ID}, Seek[int64]{Pos: all[0].ID, Back: true, Limit: 10}); len(l) != 0 {
+		t.Errorf("newer than the newest = %+v", l)
 	}
 }

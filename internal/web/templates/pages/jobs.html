@@ -11,11 +11,11 @@
 {{define "job-table" -}}
 <div id="job-table" class="overflow-x-auto bg-base-100 rounded-box shadow"{{if .Active}} hx-get="/jobs" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
   <table class="table table-sm">
-    <thead><tr><th>ID</th><th>種類</th><th>状態</th><th>進み具合</th><th>成功・変更</th><th>既存・変更なし</th><th>なし・スキップ</th><th>失敗</th><th>未処理</th><th>対象</th><th>出した人</th><th>日時</th></tr></thead>
+    <thead><tr><th class="col-pin">ID</th><th>種類</th><th>状態</th><th>進み具合</th><th>成功・変更</th><th>既存・変更なし</th><th>なし・スキップ</th><th>失敗</th><th>未処理</th><th>対象</th><th>出した人</th><th>日時</th></tr></thead>
     <tbody>
       {{- range .Jobs}}
       <tr>
-        <td class="font-mono"><a class="link" href="/jobs/{{.ID}}">{{.ID}}</a></td>
+        <td class="font-mono whitespace-nowrap col-pin"><a class="link" href="/jobs/{{.ID}}">{{.ID}}</a></td>
         <td class="whitespace-nowrap">{{jobKind .Kind}}</td>
         <td class="whitespace-nowrap">{{template "job-state" .State}}</td>
         <td class="whitespace-nowrap">{{.Done}} / {{.Total}}</td>
@@ -23,8 +23,10 @@
         {{- if .TenantJob}}<td>{{.Unchanged}}</td><td>{{.Skipped}}</td>{{else}}<td>{{.Exists}}</td><td>{{.Absent}}</td>{{end}}
         <td>{{if .Failed}}<span class="text-error">{{.Failed}}</span>{{else}}0{{end}}</td>
         <td>{{.Unprocessed}}</td>
-        <td class="max-w-48 truncate">{{if .TenantJob}}{{$.Tenants.Name .TenantID}}{{else}}{{.FileName}}{{end}}</td>
-        <td>{{.CreatedBy}}</td>
+        {{- /* 長い名前は 1 行で切り、全文は title に出す（画面仕様 §1.8）。 */}}
+        {{- $target := .FileName}}{{if .TenantJob}}{{$target = $.Tenants.Name .TenantID}}{{end}}
+        <td class="max-w-64 truncate" title="{{$target}}">{{$target}}</td>
+        <td class="whitespace-nowrap">{{.CreatedBy}}</td>
         <td class="whitespace-nowrap">{{datetime .CreatedAt}}</td>
       </tr>
       {{- else}}

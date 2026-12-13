@@ -27,6 +27,8 @@ type fakePV struct {
 	sources  []provisioner.Source
 	sessions []provisioner.Session
 	audit    map[provisioner.AuditSource][]provisioner.AuditLogEntry
+	// sessionsNext と auditNext は、一覧の応答に付ける続きの位置（空なら続きなし）。
+	sessionsNext, auditNext string
 	// errs は口ごとに返す誤り（"vecgen.create" など）。applyErrs は、下流には反映したうえで返す誤り（結果が分からない場合）。
 	errs, applyErrs map[string]error
 	// ops は書き込みの記録。lastSessions は最後のセッションの条件、lastRadiusUpdate は最後の radius 側の変更、lastVecgenCreate は
@@ -276,6 +278,7 @@ func (f *fakePV) Sessions(_ context.Context, p provisioner.SessionParams) (provi
 			l.Items = append(l.Items, s)
 		}
 	}
+	l.NextCursor = f.sessionsNext
 	return l, nil
 }
 
@@ -359,7 +362,7 @@ func (f *fakePV) DeleteSubscriber(ctx context.Context, d provisioner.Downstream,
 func (f *fakePV) AuditLogs(_ context.Context, src provisioner.AuditSource, _ provisioner.AuditLogParams) (provisioner.AuditLogList, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return provisioner.AuditLogList{Items: f.audit[src]}, f.errs["audit"]
+	return provisioner.AuditLogList{Items: f.audit[src], NextBefore: f.auditNext}, f.errs["audit"]
 }
 
 // ---- radsec-ca とエッジ ----

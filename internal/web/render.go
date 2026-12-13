@@ -138,8 +138,17 @@ type pageData struct {
 	// Section はナビゲーションで強調する項目（パスの最初の要素。例 subscribers）。
 	Section string
 	// Nav は利用者の役割で出すナビゲーションの項目。
-	Nav  []navItem
+	Nav []navItem
+	// Wide は、幅の上限を外して画面の幅いっぱいに使うページか（一覧のページ。widePages）。
+	Wide bool
 	Data any
+}
+
+// widePages は、画面の幅いっぱいに使うページ（列の多い表が主役の一覧。画面仕様 §1.8）。入力のフォームが主役のページと詳細の
+// ページは、読みやすさのために幅の上限（max-w-6xl）を残す。
+var widePages = map[string]bool{
+	"subscribers": true, "sessions": true, "jobs": true, "reconcile_list": true, "reconcile": true, "charging": true,
+	"radsec": true, "edges": true, "tenants": true, "accounts": true, "audit": true, "audit_downstream": true, "aps": true,
 }
 
 // navItem はナビゲーションの 1 項目。
@@ -204,7 +213,9 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	h.execute(w, r, status, t, "layout", h.pageData(r, title, data))
+	pd := h.pageData(r, title, data)
+	pd.Wide = widePages[page]
+	h.execute(w, r, status, t, "layout", pd)
 }
 
 // pageData はレイアウトに渡す値を作る。

@@ -73,13 +73,21 @@
 {{- end}}
 {{- end}}
 
-{{/* more-button は「さらに古いものを表示」（引数は dict で URL（続きの URL。空なら何も出さない））。 */}}
-{{define "more-button" -}}
-<div id="audit-pager" class="mt-4">
-  {{- with .URL}}
-  <button type="button" class="btn btn-sm btn-outline" hx-get="{{.}}" hx-target="#audit-pager" hx-swap="outerHTML">さらに古いものを表示</button>
+{{/* pager は一覧のページ送り（引数は pager。画面仕様 §1.8）。表の上と下に置く。押せるボタンがなければ（1 ページに収まる一覧）
+     何も出さない。押せないボタンは、並びが動かないよう薄く出す。 */}}
+{{define "pager" -}}
+{{- if .Any}}
+<nav class="join my-2" aria-label="ページ送り">
+  {{- if .First}}<a class="btn btn-sm btn-outline join-item" href="{{.First}}">先頭へ</a>
+  {{- else}}<span class="btn btn-sm btn-outline join-item btn-disabled" aria-disabled="true">先頭へ</span>{{end}}
+  {{- if not .ForwardOnly}}
+  {{- if .Prev}}<a class="btn btn-sm btn-outline join-item" href="{{.Prev}}" rel="prev">前のページ</a>
+  {{- else}}<span class="btn btn-sm btn-outline join-item btn-disabled" aria-disabled="true">前のページ</span>{{end}}
   {{- end}}
-</div>
+  {{- if .Next}}<a class="btn btn-sm btn-outline join-item" href="{{.Next}}" rel="next">次のページ</a>
+  {{- else}}<span class="btn btn-sm btn-outline join-item btn-disabled" aria-disabled="true">次のページ</span>{{end}}
+</nav>
+{{- end}}
 {{- end}}
 
 {{/* rule-fields は認可ポリシーのルール 1 件の入力（引数は ruleForm。名前の同じ項目を並べて送る）。 */}}

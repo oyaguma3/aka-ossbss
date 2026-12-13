@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -74,15 +75,28 @@ type AccountFilter struct {
 	TenantID      int64
 }
 
-// Accounts はアカウントの一覧をメールアドレスの順に返す。
-func (d *DB) Accounts(ctx context.Context, f AccountFilter) ([]Account, error) {
-	q, args := accountSelect+" ORDER BY a.email", []any(nil)
+// ListAccounts はアカウントをメールアドレスの順に、続きの位置 s から返す（s.Pos はアカウントの ID。0 なら先頭から）。
+// 位置のアカウントのメールアドレスは DB で引く（メールアドレスを URL に載せない）。位置のアカウントがなければ、行を返さない。
+func (d *DB) ListAccounts(ctx context.Context, f AccountFilter, s Seek[int64]) ([]Account, error) {
+	var conds []string
+	var args []any
 	switch {
 	case f.NoTenant:
-		q = accountSelect + " WHERE a.tenant_id IS NULL ORDER BY a.email"
+		conds = append(conds, "a.tenant_id IS NULL")
 	case !f.All:
-		q, args = accountSelect+" WHERE a.tenant_id = $1 ORDER BY a.email", []any{f.TenantID}
+		args = append(args, f.TenantID)
+		conds = append(conds, "a.tenant_id = $1")
 	}
+	if s.Pos != 0 {
+		args = append(args, s.Pos)
+		conds = append(conds, fmt.Sprintf("a.email %s (SELECT p.email FROM accounts p WHERE p.id = $%d)", s.cmp(false), len(args)))
+	}
+	q := accountSelect
+	if len(conds) > 0 {
+		q += " WHERE " + strings.Join(conds, " AND ")
+	}
+	args = append(args, s.Limit)
+	q += fmt.Sprintf(" ORDER BY a.email %s LIMIT $%d", s.order(false), len(args))
 	rows, err := d.Pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("accounts: %w", err)
@@ -99,7 +113,7 @@ func (d *DB) Accounts(ctx context.Context, f AccountFilter) ([]Account, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
-	return out, nil
+	return arrange(s, out), nil
 }
 
 // AccountByID は ID のアカウントを返す。なければ ErrNotFound。

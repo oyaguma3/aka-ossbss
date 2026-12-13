@@ -25,22 +25,16 @@ type sessionListData struct {
 	Tenants tenantInfo
 	Rows    []provisioner.Session
 	// Queried は条件を指定して読んだか（C・D は条件がなければ読まない）。
-	Queried      bool
-	Cursor, Next string
-	Error        string
+	Queried bool
+	// Cursor は続きの位置（aka-radius の nextCursor）。Pager は「先頭へ」と「次のページ」（aka-radius の口は前向きにしか読めない）。
+	Cursor string
+	Pager  pager
+	Error  string
 }
 
-// NextURL は次のページの URL。
-func (d sessionListData) NextURL() string {
-	v := url.Values{}
-	if d.IMSIs != "" {
-		v.Set("imsi", d.IMSIs)
-	}
-	if d.Filter.Value != "" {
-		v.Set("tenant", d.Filter.Value)
-	}
-	v.Set("cursor", d.Next)
-	return "/sessions?" + v.Encode()
+// query は一覧の条件の URL の値（ページ送りの URL に付ける）。
+func (d sessionListData) query() url.Values {
+	return url.Values{"imsi": {d.IMSIs}, "tenant": {d.Filter.Value}}
 }
 
 // readIMSIList はカンマ区切りの IMSI を読む（重なりを除く）。正しくなければ文を返す。
@@ -82,13 +76,17 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 	case msg != "":
 		d.Error = msg
 	case d.Cursor != "" && !cursorPattern.MatchString(d.Cursor):
-		d.Error = "ページの位置の指定が正しくありません。"
+		d.Error = msgBadPos
 	case d.Staff && len(imsis) > 0 && !f.All:
 		d.Error = "テナントか IMSI のどちらか一方で絞ってください。"
 	}
 	if d.Error != "" {
 		h.render(w, r, http.StatusBadRequest, "sessions", "セッション", d)
 		return
+	}
+	d.Pager.ForwardOnly = true
+	if d.Cursor != "" {
+		d.Pager.First = listURL("/sessions", d.query(), "", "")
 	}
 	a := userFrom(r.Context()).Actor()
 	p := provisioner.SessionParams{Cursor: d.Cursor, Limit: sessionsPerPage}
@@ -121,7 +119,10 @@ func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, fail.Status, "sessions", "セッション", d)
 		return
 	}
-	d.Queried, d.Next = true, l.NextCursor
+	d.Queried = true
+	if l.NextCursor != "" {
+		d.Pager.Next = listURL("/sessions", d.query(), "cursor", l.NextCursor)
+	}
 	for _, s := range l.Items {
 		// A・B には、自分のテナントの刻印のセッションだけを出す（IMSI で絞ったときも、他のテナントのネットワークからの接続は出さない）。
 		if a.Role.TenantScoped() && s.TenantID != a.TenantID {

@@ -53,11 +53,12 @@
 
 {{- with .FetchError}}<div role="status" class="alert alert-warning mb-4"><span>{{.}}</span></div>{{end}}
 
+{{template "pager" .Pager}}
 <div class="overflow-x-auto bg-base-100 rounded-box shadow">
   <table class="table table-sm">
     <thead>
       <tr>
-        <th>IMSI</th>
+        <th class="col-pin">IMSI</th>
         {{- if .Staff}}<th>テナント</th>{{end}}
         <th>vecgen 側</th>
         {{- if .Staff}}<th>AMF</th><th>SQN</th>{{end}}
@@ -67,7 +68,7 @@
     <tbody>
       {{- range .Rows}}
       <tr>
-        <td class="font-mono"><a class="link" href="/subscribers/{{.IMSI}}">{{.IMSI}}</a></td>
+        <td class="font-mono whitespace-nowrap col-pin"><a class="link" href="/subscribers/{{.IMSI}}">{{.IMSI}}</a></td>
         {{- if $.Data.Staff}}<td>{{$.Data.Tenants.Name .TenantID}}</td>{{end}}
         <td>{{template "state-badge" .VecgenState}}{{if .VecgenMissing}} <span class="badge badge-warning badge-sm">下流にない</span>{{end}}</td>
         {{- if $.Data.Staff}}
@@ -89,10 +90,7 @@
   </table>
 </div>
 
-<div class="flex flex-wrap gap-2 mt-4">
-  {{- if .Cursor}}<a class="btn btn-sm btn-outline" href="{{.Query.URL ""}}">先頭へ</a>{{end}}
-  {{- if .Next}}<a class="btn btn-sm btn-outline" href="{{.Query.URL .Next}}">次のページ</a>{{end}}
-</div>
+{{template "pager" .Pager}}
 <p class="text-sm text-base-content/60 mt-4">
   一覧と件数は台帳（aka-ossbss が下流の成功のたびに書く写し）から出し、{{if .Staff}}AMF・SQN と{{end}}ルールの件数はそのページの分だけを下流から読みます。
   「下流にない」は、台帳にあるのに下流で見つからなかったものです（毎日の突き合わせで台帳を直します）。

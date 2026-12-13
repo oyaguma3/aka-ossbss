@@ -2,8 +2,8 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
-	"strconv"
 
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
@@ -40,11 +40,8 @@ type auditData struct {
 	Action  string
 	Actions []struct{ Action, Label string }
 	Rows    []db.AuditRecord
-	// Next は続きの位置（最後の行の ID。なければ 0）。
-	Next  int64
-	Error string
-	// More は「さらに古いものを表示」で続きを読み込んだ応答か。
-	More bool
+	Pager   pager
+	Error   string
 }
 
 // auditList は aka-ossbss の監査ログの画面（テナント管理者・運用担当・システム管理者）。
@@ -53,7 +50,7 @@ func (h *Handler) auditList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	d := auditData{Tabs: auditTabsFor(r, "ossbss"), Action: q.Get("action"), Actions: auditActions, More: q.Get("before") != ""}
+	d := auditData{Tabs: auditTabsFor(r, "ossbss"), Action: q.Get("action"), Actions: auditActions}
 	var exclude []string
 	if !can(r, authz.ExternalIDUpdate) {
 		d.Actions, exclude = tenantAuditActions, externalIDActions
@@ -67,34 +64,30 @@ func (h *Handler) auditList(w http.ResponseWriter, r *http.Request) {
 	d.Tenants = t
 	f, ok := readTenantFilter(r, t, true)
 	d.Filter = f
-	before, berr := strconv.ParseInt(q.Get("before"), 10, 64)
+	// 新しい順の一覧なので、続きの位置の after（一覧の順で後ろ）は古い側、before は新しい側になる。
+	after, before, posOK := readPos(q)
 	switch {
 	case !ok:
 		status, d.Error = http.StatusBadRequest, "テナントの指定が正しくありません。"
 	case d.Action != "" && !knownAction(d.Actions, d.Action):
 		status, d.Error = http.StatusBadRequest, "操作の種類の指定が正しくありません。"
-	case d.More && (berr != nil || before < 1):
-		status, d.Error = http.StatusBadRequest, "続きの位置の指定が正しくありません。"
+	case !posOK:
+		status, d.Error = http.StatusBadRequest, msgBadPos
 	default:
 		// テナント管理者は readTenantFilter で自分のテナントに固定される。
 		ctx, cancel := dbContext(r)
-		rows, err := h.db.ListAudit(ctx, db.AuditQuery{AllTenants: f.All, NoTenant: f.None, TenantID: f.Tenant,
-			Action: d.Action, ExcludeActions: exclude, Before: before, Limit: auditPerPage + 1})
+		aq := db.AuditQuery{AllTenants: f.All, NoTenant: f.None, TenantID: f.Tenant, Action: d.Action, ExcludeActions: exclude}
+		pg, err := readPage(after, before, auditPerPage, func(s db.Seek[int64]) ([]db.AuditRecord, error) {
+			return h.db.ListAudit(ctx, aq, s)
+		})
 		cancel()
 		if err != nil {
 			h.log.Error("list audit", "error", err)
 			status, d.Error = http.StatusServiceUnavailable, "データベースに接続できません。しばらくしてから開き直してください。"
 			break
 		}
-		if len(rows) > auditPerPage {
-			rows = rows[:auditPerPage]
-			d.Next = rows[len(rows)-1].ID
-		}
-		d.Rows = rows
-	}
-	if d.More && isHTMX(r) {
-		h.renderBlock(w, r, status, "audit", "audit-more", d)
-		return
+		d.Rows = pg.Rows
+		d.Pager = pg.pager("/audit", url.Values{"tenant": {f.Value}, "action": {d.Action}}, func(a db.AuditRecord) string { return idKey(a.ID) })
 	}
 	h.render(w, r, status, "audit", "監査ログ", d)
 }
@@ -105,9 +98,9 @@ type downstreamAuditData struct {
 	Source string
 	Title  string
 	Rows   []provisioner.AuditLogEntry
-	Next   string
-	Error  string
-	More   bool
+	// Pager は「先頭へ」と「次のページ」（aka-provisioner の口は古い側へしか読めない）。
+	Pager pager
+	Error string
 }
 
 // auditSources は aka-provisioner と下流の監査ログの元と、画面の名前。
@@ -128,21 +121,25 @@ func (h *Handler) downstreamAudit(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOp(w, r, authz.DownstreamAuditView) {
 		return
 	}
+	// before は続きの位置（その ID より古いものを読む。aka-provisioner の口の値のまま）。
 	before := r.URL.Query().Get("before")
-	d := downstreamAuditData{Tabs: auditTabsFor(r, src), Source: src, Title: name, More: before != ""}
+	path := "/audit/" + src
+	d := downstreamAuditData{Tabs: auditTabsFor(r, src), Source: src, Title: name, Pager: pager{ForwardOnly: true}}
+	if before != "" {
+		d.Pager.First = path
+	}
 	status := http.StatusOK
 	if before != "" && !streamIDPattern.MatchString(before) {
-		status, d.Error = http.StatusBadRequest, "続きの位置の指定が正しくありません。"
+		status, d.Error = http.StatusBadRequest, msgBadPos
 	} else if l, err := h.pv.AuditLogs(r.Context(), provisioner.AuditSource(src), provisioner.AuditLogParams{Before: before, Limit: auditPerPage}); err != nil {
 		f := h.apiError(r, err, "")
 		h.log.Warn("list "+src+" audit logs", "error", err)
 		status, d.Error = f.Status, f.Message
 	} else {
-		d.Rows, d.Next = l.Items, l.NextBefore
-	}
-	if d.More && isHTMX(r) {
-		h.renderBlock(w, r, status, "audit_downstream", "audit-more", d)
-		return
+		d.Rows = l.Items
+		if l.NextBefore != "" {
+			d.Pager.Next = listURL(path, nil, "before", l.NextBefore)
+		}
 	}
 	h.render(w, r, status, "audit_downstream", "監査ログ（"+name+"）", d)
 }

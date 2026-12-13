@@ -23,14 +23,15 @@
   </div>
   {{- end}}
   <p class="text-sm text-base-content/60 mb-2">加入者の件数は台帳の数です（削除済みを除く）。ID はテナントの刻印の値で、削除したテナントの ID は使い回しません。</p>
+  {{template "pager" .Pager}}
   <div class="overflow-x-auto bg-base-100 rounded-box shadow">
     <table class="table table-sm">
-      <thead><tr><th>ID</th><th>名前</th><th>外部の顧客番号</th><th>加入者</th>{{if .CanManage}}<th>アカウント</th>{{end}}<th>作成日時</th></tr></thead>
+      <thead><tr><th class="col-pin">ID</th><th>名前</th><th>外部の顧客番号</th><th>加入者</th>{{if .CanManage}}<th>アカウント</th>{{end}}<th>作成日時</th></tr></thead>
       <tbody>
         {{- $manage := .CanManage}}
         {{- range .Tenants}}
         <tr>
-          <td class="font-mono">{{.ID}}</td>
+          <td class="font-mono whitespace-nowrap col-pin">{{.ID}}</td>
           <td><a class="link" href="/tenants/{{.ID}}">{{.Name}}</a></td>
           <td>{{.ExternalCustomerID}}</td>
           <td><a class="link" href="/subscribers?tenant={{.ID}}">{{.Subscribers}}</a></td>
@@ -43,5 +44,6 @@
       </tbody>
     </table>
   </div>
+  {{template "pager" .Pager}}
 </div>
 {{- end}}

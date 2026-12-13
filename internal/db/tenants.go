@@ -74,9 +74,18 @@ func scanTenantSummary(row pgx.Row) (TenantSummary, error) {
 	return s, err
 }
 
-// TenantSummaries は削除していないテナントの一覧を、属するものの件数つきで名前の順に返す。
-func (d *DB) TenantSummaries(ctx context.Context) ([]TenantSummary, error) {
-	rows, err := d.Pool.Query(ctx, tenantSummarySelect+" ORDER BY t.name, t.id")
+// ListTenantSummaries は削除していないテナントを、属するものの件数つきで名前の順に、続きの位置 s から返す
+// （s.Pos はテナントの ID。0 なら先頭から）。並びのキーは名前と ID の組で、位置のテナントの名前は DB で引く
+// （名前を URL に載せない）。位置のテナントがなければ、行を返さない。
+func (d *DB) ListTenantSummaries(ctx context.Context, s Seek[int64]) ([]TenantSummary, error) {
+	q, args := tenantSummarySelect, []any{}
+	if s.Pos != 0 {
+		args = append(args, s.Pos)
+		q += " AND (t.name, t.id) " + s.cmp(false) + " (SELECT p.name, p.id FROM tenants p WHERE p.id = $1)"
+	}
+	args = append(args, s.Limit)
+	q += fmt.Sprintf(" ORDER BY t.name %[1]s, t.id %[1]s LIMIT $%[2]d", s.order(false), len(args))
+	rows, err := d.Pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("tenant summaries: %w", err)
 	}
@@ -84,7 +93,7 @@ func (d *DB) TenantSummaries(ctx context.Context) ([]TenantSummary, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tenant summaries: %w", err)
 	}
-	return out, nil
+	return arrange(s, out), nil
 }
 
 // TenantSummary は 1 つのテナントを件数つきで返す。ない・削除済みなら ErrNotFound。

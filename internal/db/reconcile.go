@@ -213,9 +213,6 @@ type FindingQuery struct {
 	RunID int64
 	// Kind と Status は空なら絞らない。
 	Kind, Status string
-	// AfterID より後ろから Limit 件まで返す。
-	AfterID int64
-	Limit   int
 }
 
 // where は条件の WHERE 句と引数を作る。
@@ -233,12 +230,16 @@ func (q FindingQuery) where() (string, []any) {
 	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
-// ReconcileFindings はずれを ID の順に返す。
-func (d *DB) ReconcileFindings(ctx context.Context, q FindingQuery) ([]Finding, error) {
+// ReconcileFindings はずれを ID の順に、続きの位置 s から返す（s.Pos が 0 なら先頭から）。
+func (d *DB) ReconcileFindings(ctx context.Context, q FindingQuery, s Seek[int64]) ([]Finding, error) {
 	where, args := q.where()
-	args = append(args, q.AfterID, q.Limit)
-	rows, err := d.Pool.Query(ctx, fmt.Sprintf("SELECT %s FROM reconcile_findings%s AND id > $%d ORDER BY id LIMIT $%d",
-		findingColumns, where, len(args)-1, len(args)), args...)
+	if s.Pos != 0 {
+		args = append(args, s.Pos)
+		where += fmt.Sprintf(" AND id %s $%d", s.cmp(false), len(args))
+	}
+	args = append(args, s.Limit)
+	rows, err := d.Pool.Query(ctx, fmt.Sprintf("SELECT %s FROM reconcile_findings%s ORDER BY id %s LIMIT $%d",
+		findingColumns, where, s.order(false), len(args)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("reconcile findings: %w", err)
 	}
@@ -246,7 +247,7 @@ func (d *DB) ReconcileFindings(ctx context.Context, q FindingQuery) ([]Finding, 
 	if err != nil {
 		return nil, fmt.Errorf("reconcile findings: %w", err)
 	}
-	return out, nil
+	return arrange(s, out), nil
 }
 
 // FindingCount は種類と状態ごとの、行として残したずれの数。

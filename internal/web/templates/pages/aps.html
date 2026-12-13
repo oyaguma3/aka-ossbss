@@ -16,13 +16,13 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body overflow-x-auto">
       <table class="table table-sm">
-        <thead><tr><th>名前</th><th>種類</th><th>NAS-Identifier</th><th>証明書の期限</th><th>有効な証明書</th></tr></thead>
+        <thead><tr><th class="col-pin">名前</th><th>種類</th><th>NAS-Identifier</th><th>証明書の期限</th><th>有効な証明書</th></tr></thead>
         <tbody>
           {{- range .Rows}}
           <tr>
-            <td><a class="link font-mono" href="/tenants/{{$.Tenant.ID}}/aps/{{.ID}}">{{.Name}}</a></td>
+            <td class="whitespace-nowrap col-pin"><a class="link font-mono" href="/tenants/{{$.Tenant.ID}}/aps/{{.ID}}">{{.Name}}</a></td>
             <td>{{if eq .Kind "group"}}グループ（{{.Purpose}}）{{else}}AP{{end}}</td>
-            <td class="font-mono">{{.NASID}}</td>
+            <td class="font-mono whitespace-nowrap">{{.NASID}}</td>
             <td>{{if .ValidCount}}{{datetime .Latest.NotAfter}}{{if .Expiring}} <span class="badge badge-warning badge-sm">期限が近い</span>{{end}}{{else}}<span class="badge badge-error badge-sm">なし</span>{{end}}</td>
             <td>{{.ValidCount}}</td>
           </tr>
@@ -40,7 +40,8 @@
     </div>
   </div>
   {{- if .CanManage}}
-  <div class="card bg-base-100 shadow mb-6">
+  {{- /* 一覧のページは幅いっぱいに使うが、入力の欄は読みやすい幅に留める（画面仕様 §1.8）。 */}}
+  <div class="card bg-base-100 shadow mb-6 max-w-6xl">
     <div class="card-body">
       <h2 class="card-title">登録する</h2>
       <form hx-post="/tenants/{{.Tenant.ID}}/aps" hx-target="#aps" hx-swap="outerHTML" autocomplete="off">

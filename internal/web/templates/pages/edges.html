@@ -37,11 +37,11 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body overflow-x-auto">
       <table class="table table-sm">
-        <thead><tr><th>ID</th><th>名前</th><th>配置 / 容量</th><th>公開のアドレス</th><th>接続</th></tr></thead>
+        <thead><tr><th class="col-pin">ID</th><th>名前</th><th>配置 / 容量</th><th>公開のアドレス</th><th>接続</th></tr></thead>
         <tbody>
           {{- range .Edges}}
           <tr>
-            <td class="font-mono"><a class="link" href="/edges/{{.ID}}">{{.ID}}</a></td>
+            <td class="font-mono whitespace-nowrap col-pin"><a class="link" href="/edges/{{.ID}}">{{.ID}}</a></td>
             <td>{{.Name}}</td>
             <td>{{.Placements}} / {{.Capacity}}</td>
             <td class="font-mono">{{.PublicAddr}}</td>
@@ -55,7 +55,8 @@
     </div>
   </div>
   {{- if .CanManage}}
-  <div class="card bg-base-100 shadow mb-6">
+  {{- /* 一覧のページは幅いっぱいに使うが、入力の欄は読みやすい幅に留める（画面仕様 §1.8）。 */}}
+  <div class="card bg-base-100 shadow mb-6 max-w-6xl">
     <div class="card-body">
       <h2 class="card-title">エッジ追加</h2>
       <p class="text-sm">台帳にエッジを追加する前に、下記ステップを順に実施しておいてください。</p>

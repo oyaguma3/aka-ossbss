@@ -45,15 +45,16 @@
 
 {{- if .Findings}}
 <form id="reconcile-actions" method="post" action="/reconcile/{{.Run.ID}}/findings">
-  <div class="overflow-x-auto bg-base-100 rounded-box shadow mb-4">
+  {{template "pager" .Pager}}
+  <div class="overflow-x-auto bg-base-100 rounded-box shadow">
     <table class="table table-sm">
-      <thead><tr><th></th><th>IMSI</th><th>ずれ</th><th>側</th><th>台帳</th><th>下流</th><th>テナント</th><th>状態</th></tr></thead>
+      <thead><tr><th></th><th class="col-pin">IMSI</th><th>ずれ</th><th>側</th><th>台帳</th><th>下流</th><th>テナント</th><th>状態</th></tr></thead>
       <tbody>
         {{- range .Findings}}
         <tr>
           <td>{{if $.Data.Selectable .}}<input type="checkbox" name="finding" value="{{.ID}}" class="checkbox checkbox-sm" aria-label="{{.IMSI}} を選ぶ">{{end}}</td>
-          <td class="font-mono whitespace-nowrap">{{.IMSI}}</td>
-          <td>{{findingKind .Kind}}</td>
+          <td class="font-mono whitespace-nowrap col-pin">{{.IMSI}}</td>
+          <td class="whitespace-nowrap">{{findingKind .Kind}}</td>
           <td class="whitespace-nowrap">{{sideLabel .Side}}</td>
           <td class="whitespace-nowrap">{{or .LedgerVal "-"}}</td>
           <td class="whitespace-nowrap">{{or .DownstreamVal "-"}}</td>
@@ -64,7 +65,7 @@
       </tbody>
     </table>
   </div>
-  {{- with .NextURL}}<p class="mb-4"><a class="btn btn-sm btn-outline" href="{{.}}">次のページ</a></p>{{end}}
+  <div class="mb-4">{{template "pager" .Pager}}</div>
   {{- if .HasActions}}
   <div class="card bg-base-100 shadow">
     <div class="card-body">
@@ -103,6 +104,10 @@
   </dialog>
   {{- end}}
 </form>
+{{- else if .Pager.Any}}
+{{- /* 続きの位置の行がなくなったとき。先頭へ戻れるようにする。 */}}
+{{template "pager" .Pager}}
+<p class="text-base-content/60">このページに出すずれはありません。</p>
 {{- else if or (eq .Run.State "failed") (eq .Run.State "interrupted")}}
 <p class="text-base-content/60">この実行は最後まで終わらなかったので、ずれの一覧はありません。もう一度実行して確かめてください。</p>
 {{- else if ne .Run.State "running"}}

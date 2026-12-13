@@ -5,3 +5,46 @@
 @plugin "./daisyui.mjs" {
   themes: light --default, dark --prefersdark;
 }
+
+/* 一覧の表の横スクロールのバーを画面の下の端に貼り付ける（static/tablescroll.js。画面仕様 §1.8）。
+   .hscroll-wrap は箱（.overflow-x-auto）を包む要素、.hscroll-bar は箱と連動するバー、.hscroll-on ははみ出している箱。
+   包む要素に overflow を付けない（付けると、バーが画面でなく包む要素に貼り付く）。 */
+.hscroll-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-height: 0.75rem;
+  border-radius: 0 0 var(--radius-box) var(--radius-box);
+  background-color: color-mix(in oklab, var(--color-base-100) 90%, transparent);
+}
+.hscroll-bar > div {
+  height: 1px;
+}
+/* はみ出している箱の自前のバーは隠す（バーが 2 本にならないように）。 */
+.hscroll-on {
+  scrollbar-width: none;
+}
+.hscroll-on::-webkit-scrollbar {
+  display: none;
+}
+
+/* col-pin は、横に動かしても左に残す列（一覧の先頭の列。IMSI・ID・日時）。箱がはみ出しているときだけ、右に境目の線を出す。 */
+.col-pin {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background-color: var(--color-base-100);
+}
+.hscroll-on .col-pin {
+  box-shadow: inset -1px 0 0 color-mix(in oklab, var(--color-base-content) 15%, transparent);
+}
+
+/* 監査ログの 2 段目（内容とトレースID。画面仕様 §1.8）。表を横に動かしても、画面の中に残す。 */
+.audit-detail {
+  position: sticky;
+  left: 0.75rem;
+  width: fit-content;
+  max-width: calc(100vw - 4rem);
+}

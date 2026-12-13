@@ -75,13 +75,11 @@ type AuditQuery struct {
 	// Action が空でなければ、その操作だけ。ExcludeActions の操作は出さない。
 	Action         string
 	ExcludeActions []string
-	// Before が 0 でなければ、その ID より古いものだけ（続きの読み込み）。
-	Before int64
-	Limit  int
 }
 
-// ListAudit は監査ログを新しい順に返す。
-func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, error) {
+// ListAudit は監査ログを新しい順（ID の降順）に、続きの位置 s から返す（s.Pos が 0 なら最新から）。
+// 一覧の順で「後ろ」は古い側なので、s.Back でなければ s.Pos より古いものを、s.Back なら新しいものを読む。
+func (d *DB) ListAudit(ctx context.Context, q AuditQuery, s Seek[int64]) ([]AuditRecord, error) {
 	var where []string
 	var args []any
 	add := func(cond string, v any) {
@@ -100,15 +98,15 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, error)
 	if q.Action != "" {
 		add("action = $%d", q.Action)
 	}
-	if q.Before != 0 {
-		add("id < $%d", q.Before)
+	if s.Pos != 0 {
+		add("id "+s.cmp(true)+" $%d", s.Pos)
 	}
 	sql := "SELECT id, time, actor_email, actor_role, tenant_id, action, target, detail, trace_id, remote, job_id FROM audit_log"
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
-	args = append(args, q.Limit)
-	sql += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args))
+	args = append(args, s.Limit)
+	sql += fmt.Sprintf(" ORDER BY id %s LIMIT $%d", s.order(true), len(args))
 	rows, err := d.Pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list audit: %w", err)
@@ -133,5 +131,5 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, error)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list audit: %w", err)
 	}
-	return out, nil
+	return arrange(s, out), nil
 }

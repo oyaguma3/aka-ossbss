@@ -23,26 +23,27 @@
 {{- end}}
 
 {{- if .Queried}}
+{{template "pager" .Pager}}
 <div class="overflow-x-auto bg-base-100 rounded-box shadow">
   <table class="table table-sm">
     <thead>
       <tr>
-        <th>開始</th><th>IMSI</th>{{if .Staff}}<th>テナント</th>{{end}}<th>NAS</th><th>端末</th>
+        <th class="col-pin">開始</th><th>IMSI</th>{{if .Staff}}<th>テナント</th>{{end}}<th>NAS</th><th>端末</th>
         <th>時間</th><th>通信量（入力 / 出力）</th><th>期限</th><th>Acct-Session-Id</th>
       </tr>
     </thead>
     <tbody>
       {{- range .Rows}}
       <tr>
-        <td class="whitespace-nowrap">{{datetime .StartTime}}</td>
-        <td class="font-mono"><a class="link" href="/subscribers/{{.IMSI}}">{{.IMSI}}</a></td>
+        <td class="whitespace-nowrap col-pin">{{datetime .StartTime}}</td>
+        <td class="font-mono whitespace-nowrap"><a class="link" href="/subscribers/{{.IMSI}}">{{.IMSI}}</a></td>
         {{- if $.Data.Staff}}<td>{{$.Data.Tenants.Name .TenantID}}</td>{{end}}
         <td>{{or .NASIdentifier "-"}}<br><span class="font-mono text-sm text-base-content/60">{{or .NASIP "-"}}</span></td>
         <td class="font-mono text-sm">{{or .CallingStationID "-"}}<br>{{or .FramedIP "-"}}</td>
         <td class="whitespace-nowrap">{{.Seconds}} 秒</td>
         <td class="whitespace-nowrap"><span title="{{.InOctets}} octets">{{octets .InOctets}}</span> / <span title="{{.OutOctets}} octets">{{octets .OutOctets}}</span></td>
         <td class="whitespace-nowrap">{{datetime .ExpiresAt}}</td>
-        <td class="font-mono text-sm">{{or .AcctSessionID "-"}}</td>
+        <td class="font-mono text-sm whitespace-nowrap">{{or .AcctSessionID "-"}}</td>
       </tr>
       {{- else}}
       <tr><td colspan="{{if .Staff}}9{{else}}8{{end}}" class="text-base-content/60">セッションはありません。</td></tr>
@@ -50,9 +51,7 @@
     </tbody>
   </table>
 </div>
-<div class="flex flex-wrap gap-2 mt-4">
-  {{- if .Next}}<a class="btn btn-sm btn-outline" href="{{.NextURL}}">次のページ</a>{{end}}
-</div>
+{{template "pager" .Pager}}
 {{- end}}
 <p class="text-sm text-base-content/60 mt-4">
   セッションは aka-radius が Access-Accept で作り、Accounting-Stop か期限（Accounting を受けるたびに 24 時間に延びます）で消えます。

@@ -15,7 +15,7 @@
 {{template "alerts" (dict "Message" .Data.Message "Error" .Data.Error)}}
 {{template "charging-status" .Data}}
 {{- /* 鍵の欄は畳んで置く（UI9）。鍵がない・警告がある・登録に失敗した入力があるときは開く。定期の読み込みでは差し替えない。 */}}
-<details class="collapse collapse-arrow bg-base-100 shadow mb-6"{{if or (not .Data.Key.Key) .Data.Key.Warning .Data.Armored}} open{{end}}>
+<details class="collapse collapse-arrow bg-base-100 shadow mb-6 max-w-6xl"{{if or (not .Data.Key.Key) .Data.Key.Warning .Data.Armored}} open{{end}}>
   <summary class="collapse-title font-semibold">ファイル暗号化用 PGP 公開鍵
     {{- with .Data.Key.Key}}
     <span class="ml-2 text-sm font-normal text-base-content/60">現行鍵 <span class="font-mono">{{slice .Fingerprint 0 16}}…</span>（期限 {{if .ExpiresAt.IsZero}}なし{{else}}{{datetime .ExpiresAt}}{{end}}）</span>
@@ -77,7 +77,7 @@
           <td class="whitespace-nowrap">{{scheduleName .Name}}</td>
           <td class="whitespace-nowrap">{{datetime .StartedAt}}</td>
           <td class="whitespace-nowrap">{{if eq .Status "failed"}}<span class="text-error">{{scheduleStatus .Status}}</span>{{else}}{{scheduleStatus .Status}}{{end}}</td>
-          <td>{{.Detail}}</td>
+          <td class="max-w-xl truncate" title="{{.Detail}}">{{.Detail}}</td>
         </tr>
         {{- end}}
       </tbody>
@@ -106,12 +106,12 @@
   <h2 class="text-lg font-semibold mb-2">月次のまとめ</h2>
   <div class="overflow-x-auto bg-base-100 rounded-box shadow mb-6">
     <table class="table table-sm">
-      <thead><tr><th>対象月</th><th>通し番号</th><th>状態</th><th>回線</th><th>テナント</th><th>事実</th><th>訂正</th><th>取り込めなかった日</th><th>締めた時刻</th><th>ファイル</th>{{if .CanManage}}<th></th>{{end}}</tr></thead>
+      <thead><tr><th class="col-pin">対象月</th><th>通し番号</th><th>状態</th><th>回線</th><th>テナント</th><th>事実</th><th>訂正</th><th>取り込めなかった日</th><th>締めた時刻</th><th>ファイル</th>{{if .CanManage}}<th></th>{{end}}</tr></thead>
       <tbody>
         {{- $manage := .CanManage}}
         {{- range .Periods}}
         <tr>
-          <td class="whitespace-nowrap font-mono">{{chargingMonth .Period}}</td>
+          <td class="whitespace-nowrap font-mono col-pin">{{chargingMonth .Period}}</td>
           <td class="font-mono">{{.Sequence}}</td>
           <td class="whitespace-nowrap">{{chargingState .State}}</td>
           <td>{{.LineCount}}</td>
