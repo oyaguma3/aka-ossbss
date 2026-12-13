@@ -11,13 +11,16 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body">
       <h2 class="card-title">作成</h2>
-      <form hx-post="/tenants" hx-target="#tenants" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+      <form hx-post="/tenants" hx-target="#tenants" hx-swap="outerHTML" autocomplete="off">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">名前</legend>
-          <input name="name" value="{{.Name}}" required maxlength="100" class="input{{if .NameError}} input-error{{end}}">
+          {{- /* ボタンは入力欄と同じ行に置く（下の説明や誤りの文の高さに左右されずに、入力欄とそろう。画面仕様 §1.1）。 */}}
+          <div class="flex flex-wrap items-center gap-2">
+            <input name="name" value="{{.Name}}" required maxlength="100" class="input{{if .NameError}} input-error{{end}}">
+            <button type="submit" class="btn btn-primary">作成する</button>
+          </div>
           {{- if .NameError}}{{template "field-error" .NameError}}{{else}}<p class="label">1〜100 文字（画面に出す名前）</p>{{end}}
         </fieldset>
-        <button type="submit" class="btn btn-primary mb-6">作成する</button>
       </form>
     </div>
   </div>

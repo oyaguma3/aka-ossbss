@@ -207,7 +207,7 @@
         <legend class="fieldset-legend">戻す理由（必須）</legend>
         <input name="reason" maxlength="500" class="input{{if index $d.Errors (printf "reinstate_%s" $side)}} input-error{{end}}" placeholder="例 誤って解約した">
       </fieldset>
-      <button type="submit" class="btn btn-sm btn-outline">停止中に戻す</button>
+      <button type="submit" class="btn btn-sm btn-outline mb-1">停止中に戻す</button>
     </form>
     {{- else if eq $state "terminated"}}
     <p class="text-sm text-base-content/60">解約から戻せるのはシステム管理者だけです。</p>

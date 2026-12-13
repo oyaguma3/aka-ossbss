@@ -28,13 +28,16 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body">
       <h2 class="card-title">外部の顧客番号</h2>
-      <form hx-post="/tenants/{{.Tenant.ID}}/external" hx-target="#tenant" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+      <form hx-post="/tenants/{{.Tenant.ID}}/external" hx-target="#tenant" hx-swap="outerHTML" autocomplete="off">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">外部の顧客番号（契約の ID）</legend>
-          <input name="external" value="{{.External}}" maxlength="100" class="input{{if .ExternalError}} input-error{{end}}">
+          {{- /* ボタンは入力欄と同じ行に置く（下の説明や誤りの文の高さに左右されずに、入力欄とそろう。画面仕様 §1.1）。 */}}
+          <div class="flex flex-wrap items-center gap-2">
+            <input name="external" value="{{.External}}" maxlength="100" class="input{{if .ExternalError}} input-error{{end}}">
+            <button type="submit" class="btn btn-primary">保存する</button>
+          </div>
           {{- if .ExternalError}}{{template "field-error" .ExternalError}}{{else}}<p class="label">任意。課金レコードに入ります。</p>{{end}}
         </fieldset>
-        <button type="submit" class="btn btn-primary mb-6">保存する</button>
       </form>
     </div>
   </div>
@@ -44,13 +47,15 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body">
       <h2 class="card-title">名前の変更</h2>
-      <form hx-post="/tenants/{{.Tenant.ID}}/rename" hx-target="#tenant" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+      <form hx-post="/tenants/{{.Tenant.ID}}/rename" hx-target="#tenant" hx-swap="outerHTML" autocomplete="off">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">名前</legend>
-          <input name="name" value="{{.Name}}" required maxlength="100" class="input{{if .NameError}} input-error{{end}}">
+          <div class="flex flex-wrap items-center gap-2">
+            <input name="name" value="{{.Name}}" required maxlength="100" class="input{{if .NameError}} input-error{{end}}">
+            <button type="submit" class="btn btn-primary">変更する</button>
+          </div>
           {{template "field-error" .NameError}}
         </fieldset>
-        <button type="submit" class="btn btn-primary mb-2">変更する</button>
       </form>
     </div>
   </div>

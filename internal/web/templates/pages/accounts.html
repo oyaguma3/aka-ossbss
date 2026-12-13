@@ -50,7 +50,7 @@
       <legend class="fieldset-legend">テナント</legend>
       <select name="tenant" class="select">{{template "tenant-filter-options" (dict "Value" .Filter.Value "Tenants" .Tenants "AllowNone" true)}}</select>
     </fieldset>
-    <button type="submit" class="btn btn-outline">絞り込む</button>
+    <button type="submit" class="btn btn-outline mb-1">絞り込む</button>
   </form>
   {{- end}}
 

@@ -13,14 +13,17 @@
     <div class="card-body">
       <p>このテナントは RadSec を有効にしていません。</p>
       {{- if .CanConfig}}
-      <form hx-post="/tenants/{{.Tenant.ID}}/radsec/enable" hx-target="#tenant-radsec" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+      <form hx-post="/tenants/{{.Tenant.ID}}/radsec/enable" hx-target="#tenant-radsec" hx-swap="outerHTML" autocomplete="off">
         <input type="hidden" name="idem" value="{{.IdemKey}}">
         <fieldset class="fieldset">
           <legend class="fieldset-legend">slug（RadSec の名前）</legend>
-          <input name="slug" value="{{.Slug}}" required maxlength="32" class="input font-mono{{if .SlugError}} input-error{{end}}">
+          {{- /* ボタンは入力欄と同じ行に置く（下の説明や誤りの文の高さに左右されずに、入力欄とそろう。画面仕様 §1.1）。 */}}
+          <div class="flex flex-wrap items-center gap-2">
+            <input name="slug" value="{{.Slug}}" required maxlength="32" class="input font-mono{{if .SlugError}} input-error{{end}}">
+            <button type="submit" class="btn btn-primary">有効にする</button>
+          </div>
           {{- if .SlugError}}{{template "field-error" .SlugError}}{{else}}<p class="label">DNS の名前と証明書に入ります。変えられず、使い回せません。ポートは自動で割り当てます。</p>{{end}}
         </fieldset>
-        <button type="submit" class="btn btn-primary mb-6">有効にする</button>
       </form>
       {{- end}}
     </div>
