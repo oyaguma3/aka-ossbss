@@ -9,7 +9,7 @@ import (
 // TestListScroll は、一覧の表の横スクロールのバー（static/tablescroll.js）が、本物のブラウザーで、画面の CSP
 // （default-src 'self'）のもとで動くことを確かめる（画面仕様 §1.8）。表がはみ出したらバーが出て画面の下の端に貼り付き、
 // バーと表の横の位置が互いに連動し、先頭の列は左に残る。あわせて、ダッシュボードの数字の箱がはみ出さないことと、
-// 入力欄の横のボタンが入力欄とそろうことを見る。
+// 入力欄の横のボタンが入力欄とそろうことと、絞り込みの日時の欄をブラウザーが受けることを見る。
 func TestListScroll(t *testing.T) {
 	ops, cust := targets(t)
 	root := startChrome(t)
@@ -26,8 +26,26 @@ func TestListScroll(t *testing.T) {
 	const aligned = `(() => { const f = document.querySelector(%q); if (!f) return "no form";
 		const c = f.querySelector('input:not([type=hidden]), select').getBoundingClientRect(), b = f.querySelector('button[type="submit"]').getBoundingClientRect();
 		return Math.abs(b.top - c.top) < 0.6 && Math.abs(b.bottom - c.bottom) < 0.6 ? "ok" : "top " + (b.top - c.top) + " bottom " + (b.bottom - c.bottom); })()`
+	// 欄の多い絞り込みの行は窓の幅で折り返すので、ボタンと同じ行にある入力欄（いちばん近いもの）と比べる。
+	const alignedInRow = `(() => { const f = document.querySelector(%q); if (!f) return "no form";
+		const b = f.querySelector('button[type="submit"]').getBoundingClientRect(); let best = null;
+		for (const e of f.querySelectorAll('input:not([type=hidden]), select')) { const c = e.getBoundingClientRect();
+			if (Math.min(b.bottom, c.bottom) - Math.max(b.top, c.top) < c.height / 2) continue;
+			if (!best || Math.abs(b.left - c.right) < Math.abs(b.left - best.right)) best = c; }
+		if (!best) return "no field in the row of the button";
+		return Math.abs(b.top - best.top) < 0.6 && Math.abs(b.bottom - best.bottom) < 0.6 ? "ok" : "top " + (b.top - best.top) + " bottom " + (b.bottom - best.bottom); })()`
 	admin.do("open the tenants", open(ops+"/tenants"), visible(`form[hx-post="/tenants"]`))
 	admin.waitEval("the create button is aligned", fmt.Sprintf(aligned, `form[hx-post="/tenants"]`), "ok")
+
+	// 絞り込みの日時の欄（type="datetime-local"）は、URL の値（分まで・秒まで）をブラウザーが受けて入力欄に戻す（画面仕様 §1.9）。
+	admin.do("open the sessions", open(ops+"/sessions?from=2026-12-01T10:00&to=2026-12-01T10:30:15"), visible(`form[action="/sessions"]`))
+	admin.waitEval("the sessions button is aligned", fmt.Sprintf(alignedInRow, `form[action="/sessions"]`), "ok")
+	admin.waitEval("the browser keeps the start range", `document.querySelector('input[name="from"]').value + " " + document.querySelector('input[name="to"]').value`,
+		"2026-12-01T10:00 2026-12-01T10:30:15")
+	admin.do("open the filtered audit log", open(ops+"/audit?from=2020-01-01T00:00&actor=%40"), visible(`table`))
+	admin.waitEval("the browser keeps the audit conditions", `document.querySelector('input[name="from"]').value + " " + document.querySelector('input[name="actor"]').value +
+		" " + (document.querySelector('a[href="/audit"].link') ? "clear" : "no clear")`, "2020-01-01T00:00 @ clear")
+	admin.waitEval("the filter button is aligned with the conditions", fmt.Sprintf(alignedInRow, `form[action="/audit"]`), "ok")
 
 	admin.do("open the audit log", open(ops+"/audit"), visible(`table`))
 	admin.waitEval("the filter button is aligned", fmt.Sprintf(aligned, `form[action="/audit"]`), "ok")
@@ -51,7 +69,9 @@ func TestListScroll(t *testing.T) {
 	const pick = `const w = document.querySelector('.hscroll-wrap'), box = w.querySelector(':scope > .overflow-x-auto'), bar = w.querySelector(':scope > .hscroll-bar');`
 	admin.waitEval("the bar appears", `(() => { `+pick+` return bar.hidden ? "hidden" : (box.scrollWidth > box.clientWidth ? "shown" : "no overflow"); })()`, "shown")
 	// 表の下の端は画面の外にあり、バーは画面の下の端に貼り付く。箱の自前のバーは隠す。
-	admin.waitEval("the bar sticks to the bottom of the window", `(() => { `+pick+` window.scrollTo(0, 0);
+	admin.waitEval("the bar sticks to the bottom of the window", `(() => { `+pick+`
+		// 表の上の端を画面の中に入れる（幅を狭めると、絞り込みの欄が折り返して表が画面の下に出ることがある）。
+		window.scrollTo(0, 0); window.scrollTo(0, Math.max(0, w.getBoundingClientRect().top - 100));
 		const b = bar.getBoundingClientRect(), x = box.getBoundingClientRect();
 		if (x.bottom <= window.innerHeight) return "the table fits in the window";
 		if (Math.abs(b.bottom - window.innerHeight) > 1.5) return "bar bottom " + b.bottom + " window " + window.innerHeight;
