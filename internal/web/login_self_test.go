@@ -370,8 +370,10 @@ func TestMePasswordChange(t *testing.T) {
 		{"current": {goodPassword}, "password": {"short"}, "confirm": {"short"}},
 		{"current": {goodPassword}, "password": {newPassword}, "confirm": {newPassword + "x"}},
 		{"current": {goodPassword}, "password": {"a@example.com 2026 x"}, "confirm": {"a@example.com 2026 x"}},
-		// 文脈の語（このサービスの語、テナントの名前）を含むもの。
+		// 文脈の語（このサービスの語、画面の題、認証アプリの表示名、テナントの名前）を含むもの。
 		{"current": {goodPassword}, "password": {"my ossbss password 1"}, "confirm": {"my ossbss password 1"}},
+		{"current": {goodPassword}, "password": {"検証ポータルの合言葉 12"}, "confirm": {"検証ポータルの合言葉 12"}},
+		{"current": {goodPassword}, "password": {"試験の入口の合言葉 123"}, "confirm": {"試験の入口の合言葉 123"}},
 		{"current": {goodPassword}, "password": {"テナントA の鍵です 12"}, "confirm": {"テナントA の鍵です 12"}},
 	} {
 		if w := e.me("POST", "/me/password", cur, "", f); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "入力を確かめてください") {

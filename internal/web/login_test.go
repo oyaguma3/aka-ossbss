@@ -117,7 +117,7 @@ func newLoginEnv(t *testing.T, origin string) *loginEnv {
 	if e.kek, err = kek.Generate(io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(Options{Radsec: newFakeRadsec(), Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Version: "test", DB: e.db,
+	h, err := New(Options{Radsec: newFakeRadsec(), Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Version: "test", SiteName: "検証ポータル", DB: e.db,
 		Identifier: headerIdent{}, Provisioner: newFakePV(), AuditFiles: audit.NewFiles(t.TempDir(), 14), KEK: e.kek,
 		Login: &LoginOptions{Origin: origin, SessionIdle: time.Hour, SessionMax: 12 * time.Hour, Now: func() time.Time { return e.now },
 			Hasher: e.hasher, DisplayName: "試験の入口"}})

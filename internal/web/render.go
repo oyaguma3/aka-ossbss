@@ -125,8 +125,10 @@ func parsePages() (pages, error) {
 
 // pageData はレイアウトに渡す値。
 type pageData struct {
-	Title   string
-	Version string
+	Title string
+	// SiteName は画面の題（タブとヘッダー）。Version はフッターの版。
+	SiteName string
+	Version  string
 	// User は認証した利用者（401・403 などの画面では nil）。
 	User *db.Account
 	// Dev は開発用の設定で動いているか。
@@ -220,7 +222,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 
 // pageData はレイアウトに渡す値を作る。
 func (h *Handler) pageData(r *http.Request, title string, data any) pageData {
-	pd := pageData{Title: title, Version: h.version, Data: data}
+	pd := pageData{Title: title, SiteName: h.siteName, Version: h.version, Data: data}
 	switch {
 	case entranceOf(r.Context()) == entranceCustomer:
 		pd.LogoutPost = true

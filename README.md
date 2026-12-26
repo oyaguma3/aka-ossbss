@@ -75,9 +75,10 @@ DB のバックアップと戻しは `scripts/backup-db.sh`・`scripts/restore-d
 | `OSSBSS_DB_PASSWORD` | PostgreSQL のパスワード | （必須） |
 | `OSSBSS_ACCESS_TEAM_DOMAIN`・`OSSBSS_ACCESS_AUD` | Cloudflare Access のチームのドメインと、アプリの AUD タグ（カンマ区切りで複数） | （必須） |
 | `OSSBSS_INITIAL_ADMIN_EMAIL` | 最初のシステム管理者のメールアドレス | （必須） |
+| `OSSBSS_SITE_NAME` | 画面の題（ブラウザーのタブとヘッダーに出す名前。40 文字まで。運用の入口と顧客の入口で同じ）。フッターの「aka-ossbss <版>」は変わらない | `aka-ossbss` |
 | `OSSBSS_LOGIN_ORIGIN` | 顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口）の、外から見える origin（`https://<顧客用のホスト名>`）。空なら顧客の入口を開かない。パスキーの結び付き先になるので、利用者がパスキーを登録した後は変えない（作っている途中。下の注） | （空） |
 | `OSSBSS_LOGIN_SESSION_IDLE`・`OSSBSS_LOGIN_SESSION_MAX` | 顧客の入口のセッションの、無操作の期限（1 分〜24 時間）と絶対の期限（5 分〜168 時間） | `1h`・`12h` |
-| `OSSBSS_LOGIN_DISPLAY_NAME` | 認証アプリ（確認コード）の一覧に出る名前（40 文字まで。`:` は使えない） | `aka-ossbss` |
+| `OSSBSS_LOGIN_DISPLAY_NAME` | 認証アプリ（確認コード）の一覧とパスキーの画面に出る名前（40 文字まで。`:` は使えない）。題に `:` を使うときは必須 | （空。`OSSBSS_SITE_NAME` と同じ） |
 | `OSSBSS_LOGIN_ARGON2` | パスワードのハッシュ（argon2id）の値（`m=<KiB>,t=<回>,p=<並列>`）。起動のログの `password hash` の `duration_ms` が 300〜500 になるよう合わせる | `m=65536,t=3,p=4` |
 | `OSSBSS_PROVISIONER_URL` | aka-provisioner のベース URL | `https://aka-provisioner:9446/admin/v2` |
 | `OSSBSS_PROVISIONER_CLIENT_KEY` | クライアント証明書の秘密鍵を別のファイルにしたときの、コンテナの中のパス（`/certs/…`） | （空） |

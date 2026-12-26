@@ -59,6 +59,9 @@ type Config struct {
 	// Addr がループバックのときだけ使え、Access の設定とは同時に使えない。
 	DevUserEmail string
 
+	// SiteName は画面の題（ブラウザーのタブとヘッダーに出す名前。運用の入口と顧客の入口で同じ。v1.5.0）。
+	SiteName string
+
 	// LoginOrigin は顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口。設計概要 §5.2）の、外から見える origin
 	// （https://<顧客用のホスト名>。正規化したもの）。空なら顧客の入口を開かず、テナントの利用者も Addr の入口から Access で入る。
 	// LoginAddr は顧客の入口の待ち受けアドレス（cloudflared からだけ受ける）。
@@ -67,7 +70,7 @@ type Config struct {
 	// LoginSessionIdle と LoginSessionMax は、顧客の入口のセッションの無操作の期限と絶対の期限（設計概要 §5.6）。
 	LoginSessionIdle time.Duration
 	LoginSessionMax  time.Duration
-	// LoginDisplayName は、認証アプリ（確認コード）とパスキーの画面に出る名前。LoginArgon2 はパスワードのハッシュ（argon2id）の値
+	// LoginDisplayName は、認証アプリ（確認コード）とパスキーの画面に出る名前（設定しなければ SiteName）。LoginArgon2 はパスワードのハッシュ（argon2id）の値
 	// （設計概要 §5.3・§5.10）。
 	LoginDisplayName string
 	LoginArgon2      login.Params
@@ -108,6 +111,9 @@ type DB struct {
 
 // maxBulkConcurrency は OSSBSS_BULK_CONCURRENCY の上限（DB の接続を使い切らないように）。
 const maxBulkConcurrency = 8
+
+// DefaultSiteName は画面の題の既定（OSSBSS_SITE_NAME を設定しないとき）。
+const DefaultSiteName = "aka-ossbss"
 
 // Load は環境変数から設定を読む。誤りはまとめて返す。
 func Load() (Config, error) {
@@ -215,6 +221,11 @@ func Load() (Config, error) {
 	}
 	if c.DB.Password == "" {
 		errs = append(errs, errors.New("OSSBSS_DB_PASSWORD is not set"))
+	}
+	// 画面の題。顧客の入口の表示名の既定にもなるので、loadLogin より先に読む。
+	c.SiteName = cmp.Or(strings.TrimSpace(os.Getenv("OSSBSS_SITE_NAME")), DefaultSiteName)
+	if utf8.RuneCountInString(c.SiteName) > 40 || strings.ContainsFunc(c.SiteName, unicode.IsControl) {
+		errs = append(errs, errors.New("OSSBSS_SITE_NAME: must be up to 40 characters without control characters"))
 	}
 	errs = append(errs, c.loadAuth()...)
 	errs = append(errs, c.loadLogin()...)
@@ -335,11 +346,20 @@ func (c *Config) loadLogin() []error {
 		errs = append(errs, errors.New("OSSBSS_LOGIN_SESSION_IDLE: must not be longer than OSSBSS_LOGIN_SESSION_MAX"))
 	}
 
-	// 認証アプリの一覧に「名前:メールアドレス」と出るので、: と制御文字は使わせない。
-	c.LoginDisplayName = cmp.Or(strings.TrimSpace(os.Getenv("OSSBSS_LOGIN_DISPLAY_NAME")), "aka-ossbss")
-	if n := utf8.RuneCountInString(c.LoginDisplayName); n > 40 || strings.ContainsRune(c.LoginDisplayName, ':') ||
-		strings.ContainsFunc(c.LoginDisplayName, unicode.IsControl) {
-		errs = append(errs, errors.New("OSSBSS_LOGIN_DISPLAY_NAME: must be up to 40 characters without ':' or control characters"))
+	// 認証アプリの一覧に「名前:メールアドレス」と出るので、: と制御文字は使わせない。設定しなければ画面の題を使う
+	// （題に : があるときは、誤って別の名前にならないよう、表示名を明示させる）。
+	c.LoginDisplayName = strings.TrimSpace(os.Getenv("OSSBSS_LOGIN_DISPLAY_NAME"))
+	switch {
+	case c.LoginDisplayName == "" && strings.ContainsRune(c.SiteName, ':'):
+		errs = append(errs, errors.New("OSSBSS_LOGIN_DISPLAY_NAME: must be set because OSSBSS_SITE_NAME contains ':' "+
+			"(the name shown in authenticator apps cannot contain ':')"))
+	case c.LoginDisplayName == "":
+		c.LoginDisplayName = c.SiteName
+	default:
+		if n := utf8.RuneCountInString(c.LoginDisplayName); n > 40 || strings.ContainsRune(c.LoginDisplayName, ':') ||
+			strings.ContainsFunc(c.LoginDisplayName, unicode.IsControl) {
+			errs = append(errs, errors.New("OSSBSS_LOGIN_DISPLAY_NAME: must be up to 40 characters without ':' or control characters"))
+		}
 	}
 	c.LoginArgon2 = login.DefaultParams
 	if v := os.Getenv("OSSBSS_LOGIN_ARGON2"); v != "" {

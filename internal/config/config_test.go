@@ -27,6 +27,9 @@ func TestLoadDefaults(t *testing.T) {
 	if c.Addr != ":8446" || c.LogLevel != slog.LevelInfo || c.DB != (DB{Addr: "postgres:5432", Name: "ossbss", User: "ossbss", Password: "pw", MaxConns: 30}) {
 		t.Errorf("config = %+v", c)
 	}
+	if c.SiteName != "aka-ossbss" {
+		t.Errorf("site name = %q", c.SiteName)
+	}
 	if c.UsageImportAt != "03:00" {
 		t.Errorf("usage import at = %q", c.UsageImportAt)
 	}
@@ -106,11 +109,12 @@ func TestLoadErrors(t *testing.T) {
 	t.Setenv("OSSBSS_DB_PASSWORD", "")
 	t.Setenv("OSSBSS_PROVISIONER_URL", "http://aka-provisioner:9446/admin/v2")
 	t.Setenv("OSSBSS_PROVISIONER_TIMEOUT", "0s")
+	t.Setenv("OSSBSS_SITE_NAME", strings.Repeat("あ", 41))
 	_, err := Load()
 	if err == nil {
 		t.Fatal("want error")
 	}
-	for _, want := range []string{"OSSBSS_ADDR", "OSSBSS_LOG_LEVEL", "OSSBSS_DB_ADDR", "OSSBSS_DB_MAX_CONNS", "OSSBSS_DB_PASSWORD is not set",
+	for _, want := range []string{"OSSBSS_SITE_NAME", "OSSBSS_ADDR", "OSSBSS_LOG_LEVEL", "OSSBSS_DB_ADDR", "OSSBSS_DB_MAX_CONNS", "OSSBSS_DB_PASSWORD is not set",
 		"OSSBSS_INITIAL_ADMIN_EMAIL is not set", "set OSSBSS_ACCESS_TEAM_DOMAIN and OSSBSS_ACCESS_AUD",
 		"OSSBSS_PROVISIONER_URL: must be an https URL", "OSSBSS_PROVISIONER_TIMEOUT"} {
 		if !strings.Contains(err.Error(), want) {
@@ -251,6 +255,36 @@ func TestLoadLogin(t *testing.T) {
 		if c.LoginOrigin != "https://portal.example.com:8443" || c.LoginAddr != "0.0.0.0:9000" ||
 			c.LoginSessionIdle != 15*time.Minute || c.LoginSessionMax != 8*time.Hour {
 			t.Errorf("login = %q %q %v %v", c.LoginOrigin, c.LoginAddr, c.LoginSessionIdle, c.LoginSessionMax)
+		}
+	})
+	t.Run("display name falls back to the site name", func(t *testing.T) {
+		setAccess(t)
+		t.Setenv("OSSBSS_LOGIN_ORIGIN", "https://portal.example.com")
+		t.Setenv("OSSBSS_SITE_NAME", " 検証ポータル ")
+		c, err := Load()
+		if err != nil || c.SiteName != "検証ポータル" || c.LoginDisplayName != "検証ポータル" {
+			t.Errorf("site = %q, display = %q, %v", c.SiteName, c.LoginDisplayName, err)
+		}
+		// 表示名を設定すれば、題とは別の名前になる。
+		t.Setenv("OSSBSS_LOGIN_DISPLAY_NAME", "検証の入口")
+		if c, err = Load(); err != nil || c.SiteName != "検証ポータル" || c.LoginDisplayName != "検証の入口" {
+			t.Errorf("site = %q, display = %q, %v", c.SiteName, c.LoginDisplayName, err)
+		}
+	})
+	t.Run("site name with a colon needs a display name", func(t *testing.T) {
+		setAccess(t)
+		t.Setenv("OSSBSS_SITE_NAME", "検証: ポータル")
+		// 顧客の入口を開かなければ、: を使える。
+		if c, err := Load(); err != nil || c.SiteName != "検証: ポータル" {
+			t.Errorf("no entrance: %q, %v", c.SiteName, err)
+		}
+		t.Setenv("OSSBSS_LOGIN_ORIGIN", "https://portal.example.com")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OSSBSS_LOGIN_DISPLAY_NAME: must be set because OSSBSS_SITE_NAME") {
+			t.Errorf("colon: %v", err)
+		}
+		t.Setenv("OSSBSS_LOGIN_DISPLAY_NAME", "検証ポータル")
+		if c, err := Load(); err != nil || c.LoginDisplayName != "検証ポータル" {
+			t.Errorf("colon with a display name: %q, %v", c.LoginDisplayName, err)
 		}
 	})
 	t.Run("default port is dropped", func(t *testing.T) {

@@ -194,11 +194,16 @@ type Provisioner interface {
 // defaultEdgeCapacity はエッジの容量の既定（4 GB のエッジで 150。概要の決定事項 25）。
 const defaultEdgeCapacity = 150
 
+// defaultSiteName は画面の題の既定（config.DefaultSiteName と同じ値。試験などで Options.SiteName を省いたとき）。
+const defaultSiteName = "aka-ossbss"
+
 // Handler は画面のハンドラー。
 type Handler struct {
 	log     *slog.Logger
 	version string
-	db      DB
+	// siteName は画面の題（タブとヘッダー。フッターの製品名と版は変えない）。
+	siteName string
+	db       DB
 	// ident は運用の入口の利用者の決め方（Access の JWT か開発用の設定）。login は顧客の入口の設定（開かなければ nil）。
 	ident auth.Identifier
 	login *loginSetup
@@ -228,7 +233,9 @@ type Options struct {
 	Log *slog.Logger
 	// Version は画面のフッターに出すバージョン。
 	Version string
-	DB      DB
+	// SiteName は画面の題（ブラウザーのタブとヘッダーに出す名前。OSSBSS_SITE_NAME。空なら aka-ossbss）。
+	SiteName string
+	DB       DB
 	// Identifier は運用の入口で要求から利用者を決める（Cloudflare Access の JWT、または開発用の設定）。
 	Identifier auth.Identifier
 	// Login は顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口。設計概要 §5.2）の設定。
@@ -260,7 +267,7 @@ func New(opts Options) (*Handler, error) {
 	if opts.Identifier == nil || opts.Provisioner == nil {
 		return nil, fmt.Errorf("web: identifier and provisioner are required")
 	}
-	h := &Handler{log: opts.Log, version: opts.Version, db: opts.DB, ident: opts.Identifier, pv: opts.Provisioner,
+	h := &Handler{log: opts.Log, version: opts.Version, siteName: cmp.Or(opts.SiteName, defaultSiteName), db: opts.DB, ident: opts.Identifier, pv: opts.Provisioner,
 		ops: &ledger.Ops{DB: opts.DB, PV: opts.Provisioner, Log: opts.Log}, rec: &audit.Recorder{DB: opts.DB, Files: opts.AuditFiles, Log: opts.Log},
 		kek: opts.KEK, jobs: opts.Jobs, reconciler: opts.Reconciler, charging: opts.Charging, radsec: opts.Radsec, radsecLoop: opts.RadsecLoop, edgeCapacity: cmp.Or(opts.EdgeCapacity, defaultEdgeCapacity), initialAdmin: authz.NormalizeEmail(opts.InitialAdminEmail)}
 	var err error

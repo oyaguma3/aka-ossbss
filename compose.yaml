@@ -25,15 +25,17 @@ services:
       OSSBSS_ACCESS_TEAM_DOMAIN: ${OSSBSS_ACCESS_TEAM_DOMAIN:?.env に OSSBSS_ACCESS_TEAM_DOMAIN を設定してください}
       OSSBSS_ACCESS_AUD: ${OSSBSS_ACCESS_AUD:?.env に OSSBSS_ACCESS_AUD を設定してください}
       OSSBSS_INITIAL_ADMIN_EMAIL: ${OSSBSS_INITIAL_ADMIN_EMAIL:?.env に OSSBSS_INITIAL_ADMIN_EMAIL を設定してください}
+      # 画面の題（ブラウザーのタブとヘッダーに出す名前。運用の入口と顧客の入口で同じ）。
+      OSSBSS_SITE_NAME: ${OSSBSS_SITE_NAME:-aka-ossbss}
       # 顧客の入口（テナントの利用者が aka-ossbss のログインで入る入口。設計概要 §5.2）。OSSBSS_LOGIN_ORIGIN が空なら開かず、
       # テナントの利用者も上の入口（:8446）から Cloudflare Access で入る。設定すると :8447 で待ち受け、:8446 はテナントの利用者を断る。
       OSSBSS_LOGIN_ORIGIN: ${OSSBSS_LOGIN_ORIGIN:-}
       OSSBSS_LOGIN_ADDR: ":8447"
       OSSBSS_LOGIN_SESSION_IDLE: ${OSSBSS_LOGIN_SESSION_IDLE:-1h}
       OSSBSS_LOGIN_SESSION_MAX: ${OSSBSS_LOGIN_SESSION_MAX:-12h}
-      # 認証アプリ（確認コード）に出る名前と、パスワードのハッシュ（argon2id）の値。値は、起動のログの password hash の
-      # duration_ms が 300〜500 になるよう合わせる（設計概要 §5.3）。
-      OSSBSS_LOGIN_DISPLAY_NAME: ${OSSBSS_LOGIN_DISPLAY_NAME:-aka-ossbss}
+      # 認証アプリ（確認コード）とパスキーの画面に出る名前（空なら画面の題 OSSBSS_SITE_NAME と同じ）と、パスワードのハッシュ
+      # （argon2id）の値。値は、起動のログの password hash の duration_ms が 300〜500 になるよう合わせる（設計概要 §5.3）。
+      OSSBSS_LOGIN_DISPLAY_NAME: ${OSSBSS_LOGIN_DISPLAY_NAME:-}
       OSSBSS_LOGIN_ARGON2: ${OSSBSS_LOGIN_ARGON2:-m=65536,t=3,p=4}
       # aka-provisioner（API 2.0.0）への接続。URL を空にすると同一ホストの共有ネットワークの名前を使う。
       OSSBSS_PROVISIONER_URL: ${OSSBSS_PROVISIONER_URL:-https://aka-provisioner:9446/admin/v2}

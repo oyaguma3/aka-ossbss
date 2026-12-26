@@ -83,7 +83,7 @@ func newLogin(o LoginOptions) (*loginSetup, error) {
 		return nil, errors.New("web: the password hasher is required for the customer entrance")
 	}
 	l := &loginSetup{origin: o.Origin, host: u.Host, secure: u.Scheme == "https", idle: o.SessionIdle, max: o.SessionMax, now: o.Now,
-		hasher: o.Hasher, displayName: cmp.Or(o.DisplayName, "aka-ossbss")}
+		hasher: o.Hasher, displayName: cmp.Or(o.DisplayName, defaultSiteName)}
 	if l.now == nil {
 		l.now = time.Now
 	}

@@ -411,10 +411,10 @@ type mePasswordData struct {
 	Error  string
 }
 
-// contextWords は、パスワードに含めてはいけない文脈の語（このサービスの語、認証アプリに出る表示名、利用者のテナントの名前。
+// contextWords は、パスワードに含めてはいけない文脈の語（このサービスの語、画面の題、認証アプリに出る表示名、利用者のテナントの名前。
 // OWASP ASVS 6.2.11）。
 func (h *Handler) contextWords(u db.Account) []string {
-	return append(slices.Clone(login.ServiceWords), h.login.displayName, u.TenantName)
+	return append(slices.Clone(login.ServiceWords), h.siteName, h.login.displayName, u.TenantName)
 }
 
 // passwordCred は、利用者のパスワード＋確認コード（なければ nil）を返す。

@@ -222,6 +222,9 @@ jobs:
           jq -e '.services["aka-ossbss"].environment.OSSBSS_USAGE_IMPORT_AT == "03:00"' config.json
           # 顧客の入口は、origin を設定しなければ開かない（待ち受けのポートは固定）。
           jq -e '.services["aka-ossbss"].environment.OSSBSS_LOGIN_ORIGIN == ""' config.json
+          # 画面の題の既定と、認証アプリの表示名は空（題と同じになる）。
+          jq -e '.services["aka-ossbss"].environment.OSSBSS_SITE_NAME == "aka-ossbss"' config.json
+          jq -e '.services["aka-ossbss"].environment.OSSBSS_LOGIN_DISPLAY_NAME == ""' config.json
           jq -e '.services["aka-ossbss"].environment.OSSBSS_LOGIN_ADDR == ":8447"' config.json
           # 監査ログのファイルのディレクトリをマウントする。
           jq -e '.services["aka-ossbss"].volumes[] | select(.target == "/data/audit") | .source | endswith("/audit")' config.json
