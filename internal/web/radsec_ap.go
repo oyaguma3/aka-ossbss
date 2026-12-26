@@ -27,12 +27,37 @@ const pemCSRMarker = "CERTIFICATE REQUEST"
 
 // purposeNotes は用途ごとの設定の短い注意（概要 §9.5）。手順書の本文は別に用意する。
 var purposeNotes = map[string]string{
-	"box":     "Box は 1 台ごとにグループを 1 つ登録します。AP と Box の間の RADIUS はインターネットを通さないでください。",
+	"box":     "Box は 1 台ごとにグループを 1 つ登録します。AP と Box の間の RADIUS はインターネットを通さないでください。鍵と CSR は Box の画面（証明書）で作ります。",
 	"unifi":   "UniFi Network 8.4 以上の RADIUS のプロファイルに、証明書・鍵・サーバーCA を PEM で入れます。",
 	"extreme": "ExtremeCloud IQ の RADIUS サーバーの定義（Trust Point）に、証明書と鍵を入れます。",
 	"aruba":   "AP グループで 1 組の証明書になり、ほかの RadSec の宛先と共用になります。差し替えが効くか受入試験で確かめてください。",
 	"mist":    "組織の全 AP が同じ証明書になります。",
 	"other":   "2083 以外のポートを設定できるかを最初に確かめてください。",
+}
+
+// boxGuide は、Box（OpenWrt の radsecproxy と luci-app-radsecproxy）のクイック設定に入れる接続先。Box の radsecproxy は
+// サーバー証明書の名前を接続先の名前と照らすので、名前だけを案内する（IP アドレスで書くと、TLS の後に自分で閉じる）。
+// クイック設定に入れられる上流は 2 台まで（primary と secondary）。More は、それより先のスロットにも配置があるか。
+type boxGuide struct {
+	Primary, Secondary string
+	// HasPrimary・HasSecondary は、そのスロットに配置があるか（名前が空なのは、配置がないか、DNS のドメインが分からないとき）。
+	HasPrimary, HasSecondary bool
+	More                     bool
+}
+
+func boxGuideOf(eps []slotEndpoint) *boxGuide {
+	g := &boxGuide{}
+	for _, e := range eps {
+		switch e.Slot {
+		case "primary":
+			g.Primary, g.HasPrimary = e.Name, true
+		case "secondary":
+			g.Secondary, g.HasSecondary = e.Name, true
+		default:
+			g.More = true
+		}
+	}
+	return g
 }
 
 // PurposeOption は用途の選択肢。
@@ -229,13 +254,15 @@ type apData struct {
 	Domain      string
 	Endpoints   []slotEndpoint
 	PurposeNote string
-	CSR         string
-	CSRError    string
-	IdemKey     string
-	NoCRL       bool
-	CanManage   bool
-	Message     string
-	Error       string
+	// Box は、用途 box のグループの接続の案内（Box のクイック設定の欄の並び。v1.5.0 の V5-7）。ほかの AP・グループでは nil。
+	Box       *boxGuide
+	CSR       string
+	CSRError  string
+	IdemKey   string
+	NoCRL     bool
+	CanManage bool
+	Message   string
+	Error     string
 }
 
 func (h *Handler) renderAP(w http.ResponseWriter, r *http.Request, id int64, status int, mutate func(*apData)) {
@@ -286,6 +313,9 @@ func (h *Handler) renderAP(w http.ResponseWriter, r *http.Request, id int64, sta
 		d.Domain = dnsDomain(st)
 	}
 	d.Endpoints = slotEndpoints(rad.Slug, d.Domain, ps, addrs)
+	if ap.Kind == db.KindGroup && ap.Purpose == "box" {
+		d.Box = boxGuideOf(d.Endpoints)
+	}
 	if mutate != nil {
 		mutate(&d)
 	}

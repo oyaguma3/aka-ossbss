@@ -50,6 +50,24 @@
   <div class="card bg-base-100 shadow mb-6">
     <div class="card-body">
       <h2 class="card-title">接続の案内</h2>
+      {{- with .Box}}
+      {{- /* 用途 box: Box（OpenWrt の radsecproxy）の luci-app-radsecproxy のクイック設定の欄の並びで出す（V5-7）。 */}}
+      <p class="text-sm">Box（OpenWrt の radsecproxy）の画面の「クイック設定」に、次を入れます。{{$.PurposeNote}}</p>
+      <table class="table table-sm" id="box-guide">
+        <thead><tr><th class="w-48">クイック設定の節</th><th class="w-48">項目</th><th>入れる値</th></tr></thead>
+        <tbody>
+          <tr><th rowspan="5">3. 上流サーバー（RadSec）</th><td>ホスト</td><td class="font-mono">{{if .Primary}}{{.Primary}}{{else if .HasPrimary}}<span class="font-sans text-warning">radsec-ca に届かないので、名前を出せません。</span>{{else}}<span class="font-sans text-warning">primary の配置がまだありません。</span>{{end}}</td></tr>
+          <tr><td>ポート</td><td class="font-mono">{{$.Radsec.Port}}</td></tr>
+          <tr><td>Status-Server</td><td>オン</td></tr>
+          <tr><td>2 台目のサーバー</td><td>{{if .Secondary}}オン。ホストは <span class="font-mono">{{.Secondary}}</span>、ポートは <span class="font-mono">{{$.Radsec.Port}}</span>{{else if .HasSecondary}}<span class="text-warning">radsec-ca に届かないので、名前を出せません。</span>{{else}}オフ（secondary の配置がありません）{{end}}</td></tr>
+          <tr><td>共有鍵</td><td>空欄のまま（既定の <span class="font-mono">radsec</span> を使います）</td></tr>
+          <tr><th rowspan="3">4. TLS</th><td>CA 証明書ファイル</td><td>サーバーCA の証明書 <a class="btn btn-xs btn-outline" href="/tenants/{{$.Tenant.ID}}/radsec/server-ca.pem">取り出す</a></td></tr>
+          <tr><td>証明書ファイル</td><td>上の表の「証明書」</td></tr>
+          <tr><td>秘密鍵ファイル</td><td>Box の画面の「証明書 → 鍵と CSR を作成」で作った鍵（Box の外に出しません）</td></tr>
+        </tbody>
+      </table>
+      <p class="text-sm text-base-content/60">ホストは名前で入れます（IP アドレスで入れると、サーバー証明書の名前の照合でつながりません）。名前は、Box をつなぐ前に DNS に登録しておきます。「1. 待ち受け」と「2. アクセスポイント」は、拠点の AP に合わせて入れます。Box の時刻が合っていることも確かめてください。{{if .More}}クイック設定に入れられる上流は 2 台までです。{{end}}</p>
+      {{- else}}
       <p class="text-sm">AP に次を設定します。{{.PurposeNote}}</p>
       <table class="table table-sm">
         <tbody>
@@ -60,6 +78,7 @@
           <tr><th>クライアント証明書</th><td>上の表の「証明書」と、顧客の手元の鍵</td></tr>
         </tbody>
       </table>
+      {{- end}}
     </div>
   </div>
   <div class="card bg-base-100 shadow mb-6">
@@ -70,7 +89,7 @@
         <fieldset class="fieldset">
           <legend class="fieldset-legend">新しい CSR（PEM）</legend>
           <textarea name="csr" rows="6" class="textarea font-mono w-full{{if .CSRError}} textarea-error{{end}}">{{.CSR}}</textarea>
-          {{- if .CSRError}}{{template "field-error" .CSRError}}{{else}}<p class="label">同じ名前で発行するので、エッジの設定は変わらず、反映は自動で進みます。新旧が両方有効な間はどちらでもつながります。製品によっては、証明書を差し替えた後に AP の再起動が要ります。</p>{{end}}
+          {{- if .CSRError}}{{template "field-error" .CSRError}}{{else}}<p class="label whitespace-normal">同じ名前で発行するので、エッジの設定は変わらず、反映は自動で進みます。新旧が両方有効な間はどちらでもつながります。製品によっては、証明書を差し替えた後に AP の再起動が要ります。</p>{{end}}
         </fieldset>
         <button type="submit" class="btn btn-primary btn-sm mt-2">発行する</button>
       </form>
