@@ -24,9 +24,9 @@ const sessionsPerPage = 100
 const (
 	// sessionScanChunk は下流から 1 回に読む件数（aka-radius の口の上限）。
 	sessionScanChunk = 1000
-	// sessionScanChunks は 1 回の表示で下流を読む回数の上限（合わせて 5,000 件）。届いたら、そこまでに見つけた分を出して
-	// 「次のページ」で続きを探させる。
-	sessionScanChunks = 5
+	// sessionScanChunks は 1 回の表示で下流を読む回数の上限（合わせて 2 万件。1 テナントの加入者の上限と同じ）。届いたら、
+	// そこまでに見つけた分を出して「次のページ」で続きを探させる。v1.4.0 までは 5 回（5,000 件）だった。
+	sessionScanChunks = 20
 )
 
 type sessionListData struct {

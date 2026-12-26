@@ -237,15 +237,16 @@ func TestSessionStartFilter(t *testing.T) {
 	}
 }
 
-// 読む件数の上限（5,000 件）に届いたら、そこまでの分を出して、続きを「次のページ」で探させる。
+// 読む件数の上限（2 万件）に届いたら、そこまでの分を出して、続きを「次のページ」で探させる。
 func TestSessionStartFilterScanLimit(t *testing.T) {
 	e := newTestEnv()
 	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
-	total := sessionScanChunk*sessionScanChunks + 1500
+	limit := sessionScanChunk * sessionScanChunks
+	total := limit + 1500
 	for i := range total {
 		start := base.Add(-time.Hour)
 		// 範囲の中は、先頭の 3 件と、上限より先の 2 件だけ。
-		if i < 3 || i == 5200 || i == 6400 {
+		if i < 3 || i == limit+200 || i == limit+1400 {
 			start = base
 		}
 		e.pv.sessions = append(e.pv.sessions, provisioner.Session{ID: fmt.Sprintf("s%04d", i), IMSI: imsiOwn, TenantID: 10,
@@ -255,19 +256,20 @@ func TestSessionStartFilterScanLimit(t *testing.T) {
 	cond := "from=2026-12-01T10%3A00&tenant=10"
 	e.pv.sessionCalls = nil
 	body := get(h, "/sessions?"+cond).Body.String()
-	mustContain(t, body, "nas-0000<", "nas-0002<", "5000 件の中から探しました（1 回に読むのは 5000 件まで）", "IMSI を指定すると",
-		nextLink("/sessions?cursor=5000&"+cond))
-	mustNotContain(t, body, "nas-5200<")
+	next := fmt.Sprintf("/sessions?cursor=%d&", limit)
+	mustContain(t, body, "nas-0000<", "nas-0002<", "20000 件の中から探しました（1 回に読むのは 20000 件まで）", "IMSI を指定すると",
+		nextLink(next+cond))
+	mustNotContain(t, body, "nas-20200<")
 	if len(e.pv.sessionCalls) != sessionScanChunks {
 		t.Errorf("calls = %d", len(e.pv.sessionCalls))
 	}
 	// 続き: 残りの 1,500 件を読み切る。
-	body = get(h, "/sessions?cursor=5000&"+cond).Body.String()
-	mustContain(t, body, "nas-5200<", "nas-6400<", firstLink("/sessions?"+cond))
+	body = get(h, next+cond).Body.String()
+	mustContain(t, body, "nas-20200<", "nas-21400<", firstLink("/sessions?"+cond))
 	mustNotContain(t, body, "件の中から探しました", `rel="next"`)
 	// 合うものが 1 件もないまま上限に届いたとき。
 	body = get(h, "/sessions?tenant=10&from=2026-12-02T00%3A00").Body.String()
-	mustContain(t, body, "ここまでに読んだ中には、開始の条件に合うセッションはありません。", nextLink("/sessions?cursor=5000&from=2026-12-02T00%3A00&tenant=10"))
+	mustContain(t, body, "ここまでに読んだ中には、開始の条件に合うセッションはありません。", nextLink(next+"from=2026-12-02T00%3A00&tenant=10"))
 }
 
 // テナントユーザーには、「開始」で絞っても、自分のテナントの刻印のセッションだけを出す。
