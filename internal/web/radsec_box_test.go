@@ -34,7 +34,8 @@ func TestRadsecBoxGuide(t *testing.T) {
 	mustContain(t, body, `id="box-guide"`, "クイック設定", "3. 上流サーバー（RadSec）", "primary.acme.radsec.example.net", ">20000<", "Status-Server",
 		"オフ（secondary の配置がありません）", "空欄のまま", "4. TLS", "/tenants/10/radsec/server-ca.pem", "鍵と CSR を作成",
 		"ホストは名前で入れます", "Box は 1 台ごとにグループを 1 つ登録します。", "証明書の更新")
-	mustNotContain(t, body, "203.0.113.", "クイック設定に入れられる上流は 2 台まで", "AP に次を設定します。")
+	mustNotContain(t, body, "203.0.113.", "クイック設定に入れられる上流は 2 台まで", "AP に次を設定します。", "2 台目のサーバーのホスト", "2 台目のサーバーのポート")
+	mustContain(t, body, `<th rowspan="5">3. 上流サーバー（RadSec）</th>`)
 
 	// secondary と tertiary を足す: 2 台目の名前を出し、3 台目は入れられないと言う。
 	for slot, edge := range map[string]string{"secondary": "edge-02", "tertiary": "edge-03"} {
@@ -46,13 +47,22 @@ func TestRadsecBoxGuide(t *testing.T) {
 		}
 	}
 	body = get(h, box).Body.String()
-	mustContain(t, body, "primary.acme.radsec.example.net", `オン。ホストは <span class="font-mono">secondary.acme.radsec.example.net</span>`,
+	mustContain(t, body, "primary.acme.radsec.example.net", `<td>2 台目のサーバー</td><td>オン</td>`, `<td>2 台目のサーバーのホスト</td><td><span class="copy-value"><span class="copy-text">secondary.acme.radsec.example.net</span>`,
+		`<td>2 台目のサーバーのポート</td><td><span class="copy-value"><span class="copy-text">20000</span>`, `<th rowspan="7">3. 上流サーバー（RadSec）</th>`,
 		"クイック設定に入れられる上流は 2 台までです。")
+	// 写す値（ホスト 2 つとポート）には「コピー」のボタンが付く（UX-1）。ボタンは copy.js が出すまで隠れている。
+	mustContain(t, body, `data-copy="primary.acme.radsec.example.net" hidden>コピー</button>`, `data-copy="secondary.acme.radsec.example.net" hidden>`,
+		`<span class="copy-text">20000</span><button type="button" class="btn btn-xs btn-outline copy-btn" data-copy="20000" hidden>`, "初期値（2083）が設定されている場合、ポート番号を表示のものに変更してください。",
+		`src="`+assetURL("copy.js")+`"`)
+	if n := strings.Count(body, `data-copy="20000"`); n != 2 {
+		t.Errorf("port copy buttons = %d, want 2 (1 台目と 2 台目)", n)
+	}
 	mustNotContain(t, body, "203.0.113.", "tertiary.acme.radsec.example.net", "secondary の配置がありません")
 
 	// ほかの用途のグループは、今までどおり（名前と IP アドレスの表）。
 	body = get(h, unifi).Body.String()
-	mustContain(t, body, "AP に次を設定します。", "primary.acme.radsec.example.net", "203.0.113.1", "203.0.113.2")
+	mustContain(t, body, "AP に次を設定します。", "primary.acme.radsec.example.net", "203.0.113.1", "203.0.113.2",
+		`data-copy="primary.acme.radsec.example.net"`, `data-copy="203.0.113.1"`, `data-copy="20000"`, `data-copy="radsec"`)
 	mustNotContain(t, body, `id="box-guide"`)
 
 	// A（テナントユーザー）には案内を出さない（今までどおり）。

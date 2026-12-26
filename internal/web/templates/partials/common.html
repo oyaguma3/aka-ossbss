@@ -258,14 +258,20 @@
 </div>
 {{- end}}
 
+{{/* copy-value は、別の画面（AP や Box の設定）へ写す値を、大きめの等幅の字と「コピー」のボタンで出す（画面仕様 §1.10。v1.5.0 の UX-1）。
+     . は値。ボタンは static/copy.js が出す（クリップボードに書けないブラウザーでは隠れたまま）。 */}}
+{{define "copy-value" -}}
+<span class="copy-value"><span class="copy-text">{{.}}</span><button type="button" class="btn btn-xs btn-outline copy-btn" data-copy="{{.}}" hidden>コピー</button></span>
+{{- end}}
+
 {{/* AP に設定するスロットごとの接続先（段階 6-5 の A6-14）。. は dict（Endpoints、Domain）。エッジの ID は出さない（OB16）。 */}}
 {{define "slot-endpoints" -}}
 {{- if .Endpoints}}
-<table class="table table-xs">
+<table class="table table-sm">
   <thead><tr><th>スロット</th><th>名前</th><th>IP アドレス</th></tr></thead>
   <tbody>
     {{- range .Endpoints}}
-    <tr><td class="font-mono">{{.Slot}}</td><td class="font-mono">{{or .Name "―"}}</td><td class="font-mono">{{.Addr}}{{with .NewAddr}}<br><span class="font-sans text-warning">移動の途中です。移動の後は {{.}}</span>{{end}}</td></tr>
+    <tr><td class="font-mono">{{.Slot}}</td><td>{{if .Name}}{{template "copy-value" .Name}}{{else}}―{{end}}</td><td>{{template "copy-value" .Addr}}{{with .NewAddr}}<br><span class="text-warning">移動の途中です。移動の後は {{.}}</span>{{end}}</td></tr>
     {{- end}}
   </tbody>
 </table>

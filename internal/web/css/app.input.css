@@ -30,6 +30,36 @@
   display: none;
 }
 
+/* コピーする値（部品 copy-value。static/copy.js。画面仕様 §1.10）。ホスト名やポートのように、別の画面へ写す値を、
+   本文より大きい等幅の字で出し、横に「コピー」のボタンを並べる。値は 1 回押すと全体が選ばれる（ボタンが出ないときの写し方）。 */
+.copy-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.copy-text {
+  font-family: var(--font-mono);
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.copy-btn[hidden] {
+  display: none;
+}
+.copy-done {
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+.copy-failed {
+  color: var(--color-error);
+  border-color: var(--color-error);
+}
+
 /* col-pin は、横に動かしても左に残す列（一覧の先頭の列。IMSI・ID・日時）。箱がはみ出しているときだけ、右に境目の線を出す。 */
 .col-pin {
   position: sticky;

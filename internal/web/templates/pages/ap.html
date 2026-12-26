@@ -56,10 +56,14 @@
       <table class="table table-sm" id="box-guide">
         <thead><tr><th class="w-48">クイック設定の節</th><th class="w-48">項目</th><th>入れる値</th></tr></thead>
         <tbody>
-          <tr><th rowspan="5">3. 上流サーバー（RadSec）</th><td>ホスト</td><td class="font-mono">{{if .Primary}}{{.Primary}}{{else if .HasPrimary}}<span class="font-sans text-warning">radsec-ca に届かないので、名前を出せません。</span>{{else}}<span class="font-sans text-warning">primary の配置がまだありません。</span>{{end}}</td></tr>
-          <tr><td>ポート</td><td class="font-mono">{{$.Radsec.Port}}</td></tr>
+          <tr><th rowspan="{{if .Secondary}}7{{else}}5{{end}}">3. 上流サーバー（RadSec）</th><td>ホスト</td><td>{{if .Primary}}{{template "copy-value" .Primary}}{{else if .HasPrimary}}<span class="text-warning">radsec-ca に届かないので、名前を出せません。</span>{{else}}<span class="text-warning">primary の配置がまだありません。</span>{{end}}</td></tr>
+          <tr><td>ポート</td><td>{{template "copy-value" $.Radsec.Port}}<br><span class="text-xs text-base-content/60">貸与 Box など設定に初期値（2083）が設定されている場合、ポート番号を表示のものに変更してください。</span></td></tr>
           <tr><td>Status-Server</td><td>オン</td></tr>
-          <tr><td>2 台目のサーバー</td><td>{{if .Secondary}}オン。ホストは <span class="font-mono">{{.Secondary}}</span>、ポートは <span class="font-mono">{{$.Radsec.Port}}</span>{{else if .HasSecondary}}<span class="text-warning">radsec-ca に届かないので、名前を出せません。</span>{{else}}オフ（secondary の配置がありません）{{end}}</td></tr>
+          <tr><td>2 台目のサーバー</td><td>{{if .Secondary}}オン{{else if .HasSecondary}}<span class="text-warning">radsec-ca に届かないので、名前を出せません。</span>{{else}}オフ（secondary の配置がありません）{{end}}</td></tr>
+          {{- if .Secondary}}
+          <tr><td>2 台目のサーバーのホスト</td><td>{{template "copy-value" .Secondary}}</td></tr>
+          <tr><td>2 台目のサーバーのポート</td><td>{{template "copy-value" $.Radsec.Port}}</td></tr>
+          {{- end}}
           <tr><td>共有鍵</td><td>空欄のまま（既定の <span class="font-mono">radsec</span> を使います）</td></tr>
           <tr><th rowspan="3">4. TLS</th><td>CA 証明書ファイル</td><td>サーバーCA の証明書 <a class="btn btn-xs btn-outline" href="/tenants/{{$.Tenant.ID}}/radsec/server-ca.pem">取り出す</a></td></tr>
           <tr><td>証明書ファイル</td><td>上の表の「証明書」</td></tr>
@@ -72,8 +76,8 @@
       <table class="table table-sm">
         <tbody>
           <tr><th class="w-48">RadSec サーバー</th><td>{{template "slot-endpoints" (dict "Endpoints" .Endpoints "Domain" .Domain)}}</td></tr>
-          <tr><th>ポート</th><td class="font-mono">{{.Radsec.Port}}</td></tr>
-          <tr><th>シークレット</th><td class="font-mono">radsec</td></tr>
+          <tr><th>ポート</th><td>{{template "copy-value" .Radsec.Port}}</td></tr>
+          <tr><th>シークレット</th><td>{{template "copy-value" "radsec"}}</td></tr>
           {{- if .CanManage}}<tr><th>サーバーCA の証明書</th><td><a class="btn btn-xs btn-outline" href="/tenants/{{.Tenant.ID}}/radsec/server-ca.pem">取り出す</a></td></tr>{{end}}
           <tr><th>クライアント証明書</th><td>上の表の「証明書」と、顧客の手元の鍵</td></tr>
         </tbody>
