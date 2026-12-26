@@ -306,7 +306,7 @@ func TestStateOperations(t *testing.T) {
 
 	// 両方を止める: radius 側を先に、1 つずつ。キーは側ごと。
 	w := post(ha, p+"/state", form("side", "both", "state", "inactive", "reason", "未払い", "idem", testKey+"-both-inactive"))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "radius 側（aka-radius）を「停止中」にしました。") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "radius 側を「停止中」にしました。") {
 		t.Fatalf("both = %d %s", w.Code, w.Body)
 	}
 	want := []string{"radius.state.inactive a@example.com " + testKey + "-both-inactive-radius",
@@ -329,8 +329,8 @@ func TestStateOperations(t *testing.T) {
 	// 片側だけ失敗しても、もう一方は取り消さない（F5）。
 	e.pv.errs["vecgen.state.inactive"] = pvError(409, provisioner.CauseStateTransitionNotAllowed)
 	w = post(ha, p+"/state", form("side", "both", "state", "inactive"))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "radius 側（aka-radius）を「停止中」にしました。") ||
-		!strings.Contains(w.Body.String(), "vecgen 側（aka-vecgen）の状態の変更に失敗しました") {
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "radius 側を「停止中」にしました。") ||
+		!strings.Contains(w.Body.String(), "vecgen 側の状態の変更に失敗しました") {
 		t.Errorf("partial = %d %s", w.Code, w.Body)
 	}
 	if en, _ := e.db.entry(imsiOwn); en.RadiusState != "inactive" || en.VecgenState != "active" {
@@ -470,7 +470,7 @@ func TestSubscriberList(t *testing.T) {
 	mustContain(t, get(e.handler(t, "c@example.com"), "/subscribers").Body.String(), "下流にない")
 	e.pv.errs["radius.batch"] = pvError(503, provisioner.CauseDownstreamUnavailable)
 	w := get(e.handler(t, "c@example.com"), "/subscribers")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "aka-radius を読めませんでした") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "radius 側を読めませんでした") {
 		t.Errorf("batch failed = %d", w.Code)
 	}
 }
@@ -479,7 +479,10 @@ func TestSubscriberDetail(t *testing.T) {
 	e := newTestEnv()
 	// テナントユーザー: 両側の状態とルールは出す。AMF・SQN・許可クライアント・操作の一部は出さない。
 	body := get(e.handler(t, "a@example.com"), "/subscribers/"+imsiOwn).Body.String()
-	mustContain(t, body, "vecgen 側（aka-vecgen）", "radius 側（aka-radius）", "ap-01", ">止める<")
+	mustContain(t, body, "vecgen 側", "radius 側", "ap-01", ">止める<")
+	// テナントの利用者には、部品の名前を出さない（V5-11）。運用担当・システム管理者には、側の名前に部品の名前を添える。
+	mustNotContain(t, body, "aka-vecgen", "aka-radius")
+	mustContain(t, get(e.handler(t, "d@example.com"), "/subscribers/"+imsiOwn).Body.String(), "vecgen 側（aka-vecgen）", "radius 側（aka-radius）")
 	mustNotContain(t, body, "000000000020", "許可クライアント", "物理削除", "取得先の変更", "所属のテナントの付け替え", "ルールを編集する")
 	// システム管理者: すべて。
 	body = get(e.handler(t, "d@example.com"), "/subscribers/"+imsiOwn).Body.String()
@@ -489,7 +492,7 @@ func TestSubscriberDetail(t *testing.T) {
 	mustContain(t, body, `href="/subscribers/new?side=radius&imsi=`+imsiVecgenOnly+`"`)
 	e.pv.setState(provisioner.Vecgen, imsiVecgenOnly, "active")
 	body = get(e.handler(t, "d@example.com"), "/subscribers/"+imsiVecgenOnly).Body.String()
-	mustContain(t, body, "vecgen 側（aka-vecgen）の状態が、台帳（停止中）と下流（利用中）で違います。")
+	mustContain(t, body, "vecgen 側の状態が、台帳（停止中）と下流（利用中）で違います。")
 }
 
 func TestVecgenUpdateAndSource(t *testing.T) {

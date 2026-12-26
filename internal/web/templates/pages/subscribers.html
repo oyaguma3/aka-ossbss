@@ -93,7 +93,7 @@
 
 {{template "pager" .Pager}}
 <p class="text-sm text-base-content/60 mt-4">
-  一覧と件数は台帳（aka-ossbss が下流の成功のたびに書く写し）から出し、{{if .Staff}}AMF・SQN と{{end}}ルールの件数はそのページの分だけを下流から読みます。
+  一覧と件数は台帳（{{if .Staff}}aka-ossbss が下流の成功のたびに書く写し{{else}}登録と変更が成功するたびに書く写し{{end}}）から出し、{{if .Staff}}AMF・SQN と{{end}}ルールの件数はそのページの分だけを下流から読みます。
   「下流にない」は、台帳にあるのに下流で見つからなかったものです（毎日の突き合わせで台帳を直します）。
 </p>
 {{- end}}

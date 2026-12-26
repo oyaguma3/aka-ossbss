@@ -33,9 +33,9 @@
   <table class="table table-sm">
     <thead><tr><th>状態ごとの数</th><th>利用中</th><th>停止中</th><th>解約</th><th>なし</th></tr></thead>
     <tbody>
-      <tr><th>vecgen 側（aka-vecgen）</th>
+      <tr><th>vecgen 側{{if $.Data.Staff}}（aka-vecgen）{{end}}</th>
         {{- range (list "active" "inactive" "terminated" "absent")}}<td><a class="link" href="/subscribers?vecgen={{.}}">{{index $.Data.Counts.Vecgen .}}</a></td>{{end}}</tr>
-      <tr><th>radius 側（aka-radius）</th>
+      <tr><th>radius 側{{if $.Data.Staff}}（aka-radius）{{end}}</th>
         {{- range (list "active" "inactive" "terminated" "absent")}}<td><a class="link" href="/subscribers?radius={{.}}">{{index $.Data.Counts.Radius .}}</a></td>{{end}}</tr>
     </tbody>
   </table>
@@ -73,7 +73,7 @@
       <h2 class="card-title">データベース（PostgreSQL）</h2>
       <p>
         {{- if .DBReachable}}<span class="badge badge-success">接続中</span> スキーマのバージョン {{.SchemaVersion}}
-        {{- else}}<span class="badge badge-error">切断</span> 接続できません。aka-ossbss のログを確かめてください{{end -}}
+        {{- else}}<span class="badge badge-error">切断</span> 接続できません。{{if .Staff}}aka-ossbss のログを確かめてください{{else}}しばらくしても直らなければ、管理者に連絡してください{{end}}{{end -}}
       </p>
     </div>
   </div>

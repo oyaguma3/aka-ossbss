@@ -29,6 +29,7 @@ var funcs = template.FuncMap{
 	// stateLabel は加入者の状態の名前、sideLabel は側の名前、downstreamLabel は下流の名前。
 	"stateLabel":      stateLabel,
 	"sideLabel":       sideLabel,
+	"sideProduct":     sideProduct,
 	"downstreamLabel": downstreamLabel,
 	// fieldError は誤りの表（nil でもよい）から項目の文を返す。
 	"fieldError": func(errs any, name string) string {

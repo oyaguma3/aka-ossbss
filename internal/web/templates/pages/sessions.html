@@ -70,7 +70,7 @@
 {{template "pager" .Pager}}
 {{- end}}
 <p class="text-sm text-base-content/60 mt-4">
-  セッションは aka-radius が Access-Accept で作り、Accounting-Stop か期限（Accounting を受けるたびに 24 時間に延びます）で消えます。
+  {{if .Staff}}セッションは aka-radius が Access-Accept で作り、{{else}}セッションは認証の成功（Access-Accept）で作られ、{{end}}Accounting-Stop か期限（Accounting を受けるたびに 24 時間に延びます）で消えます。
   期限の早い順に出します。テナントは接続を受けたときの刻印のテナントです。ここではセッションを切断できません。
   「開始」で絞ると、期限の早い順に読み進めながら、開始の日時が範囲に入るものだけを出します（並びは期限の早い順のままです）。
 </p>

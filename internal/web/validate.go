@@ -125,6 +125,17 @@ func downstreamLabel(name string) string {
 	return cmp.Or(name, "下流")
 }
 
+// customerDownstreamLabel は、テナントの利用者（A・B）に出す下流の名前（部品の名前を出さない）。
+func customerDownstreamLabel(name string) string {
+	switch name {
+	case string(provisioner.Vecgen):
+		return sideLabel(db.SideVecgen)
+	case string(provisioner.Radius):
+		return sideLabel(db.SideRadius)
+	}
+	return "下流"
+}
+
 // apiError は aka-provisioner の呼び出しの誤りを、画面に出す形にする。side はその操作の側（文に使う。空でもよい）。
 // テナントの利用者（A・B）には、設定の名前や接続の見当を出さない。
 func (h *Handler) apiError(r *http.Request, err error, side db.Side) apiFailure {
@@ -140,7 +151,7 @@ func apiErrorFor(err error, side db.Side, staff bool) apiFailure {
 	where := sideLabel(side)
 	if provisioner.IsUnavailable(err) {
 		if !staff {
-			return apiFailure{http.StatusBadGateway, "aka-provisioner に接続できません。" + retryLater}
+			return apiFailure{http.StatusBadGateway, "下流に接続できません。" + retryLater}
 		}
 		return apiFailure{http.StatusBadGateway, cmp.Or(provisioner.Diagnose(err), "aka-provisioner に接続できません。")}
 	}
@@ -149,14 +160,17 @@ func apiErrorFor(err error, side db.Side, staff bool) apiFailure {
 		return apiFailure{http.StatusInternalServerError, "処理に失敗しました。"}
 	}
 	p := apiErr.Problem
-	if p.Downstream != "" {
+	if p.Downstream != "" && staff {
 		where = downstreamLabel(p.Downstream)
+	} else if p.Downstream != "" {
+		// テナントの利用者には、部品の名前でなく側の名前で出す（V5-11）。
+		where = customerDownstreamLabel(p.Downstream)
 	}
 	switch p.Cause {
 	case provisioner.CauseUserNotFound:
-		return apiFailure{http.StatusNotFound, where + "にこの加入者がありません（aka-ossbss の外で削除された可能性があります。台帳は突き合わせで直します）。"}
+		return apiFailure{http.StatusNotFound, where + "にこの加入者がありません（この画面の外で削除された可能性があります。台帳は突き合わせで直します）。"}
 	case provisioner.CauseSubscriberExists:
-		return apiFailure{http.StatusConflict, where + "には、この IMSI の加入者が既に登録されています（台帳にない場合は、aka-ossbss の外で登録されたものです。システム管理者に連絡してください）。"}
+		return apiFailure{http.StatusConflict, where + "には、この IMSI の加入者が既に登録されています（台帳にない場合は、この画面の外で登録されたものです。システム管理者に連絡してください）。"}
 	case provisioner.CauseSubscriberActive:
 		return apiFailure{http.StatusConflict, "利用中（Active）の加入者は物理削除できません。先に止めるか解約してください。"}
 	case provisioner.CauseSubscriberTerminated:
@@ -172,17 +186,20 @@ func apiErrorFor(err error, side db.Side, staff bool) apiFailure {
 	case provisioner.CauseIdempotencyKeyMismatch:
 		return apiFailure{http.StatusConflict, "送信の内容が前回と違います。画面を開き直してから、もう一度操作してください。"}
 	case provisioner.CauseDownstreamUnavailable:
-		msg := "aka-provisioner から " + where + " に接続できません。"
 		if !staff {
-			return apiFailure{http.StatusServiceUnavailable, msg + retryLater}
+			return apiFailure{http.StatusServiceUnavailable, where + "に接続できません。" + retryLater}
 		}
-		return apiFailure{http.StatusServiceUnavailable, msg + "ダッシュボードで接続の状態を確かめてください。"}
+		return apiFailure{http.StatusServiceUnavailable, "aka-provisioner から " + where + " に接続できません。ダッシュボードで接続の状態を確かめてください。"}
 	case provisioner.CauseDownstreamError:
 		return apiFailure{http.StatusBadGateway, where + " が不正な応答を返しました（" + strconv.Itoa(p.DownstreamStatus) + "）。"}
-	case provisioner.CauseRouteNotAllowed:
+	case provisioner.CauseRouteNotAllowed, provisioner.CauseEdgeNotFound:
+		if !staff {
+			return apiFailure{http.StatusBadGateway, "処理に失敗しました。" + retryLater}
+		}
+		if p.Cause == provisioner.CauseEdgeNotFound {
+			return apiFailure{http.StatusBadGateway, "aka-provisioner の登録簿にこのエッジがありません。"}
+		}
 		return apiFailure{http.StatusBadGateway, "aka-provisioner がこの口を通しませんでした（aka-provisioner の版を確かめてください）。"}
-	case provisioner.CauseEdgeNotFound:
-		return apiFailure{http.StatusBadGateway, "aka-provisioner の登録簿にこのエッジがありません。"}
 	case provisioner.CauseTenantBusy:
 		return apiFailure{http.StatusServiceUnavailable, where + " で反映などが動いています。少し待ってから、もう一度操作してください。"}
 	case provisioner.CauseTenantNotFound:

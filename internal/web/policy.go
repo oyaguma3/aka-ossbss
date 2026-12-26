@@ -312,7 +312,7 @@ func (h *Handler) policySave(w http.ResponseWriter, r *http.Request) {
 		h.renderPolicy(w, r, http.StatusConflict, d)
 		return
 	case o.Unknown:
-		d.Error = "保存の結果が分かりませんでした（aka-provisioner か下流が応答しませんでした）。同じ内容でもう一度保存するか、開き直して確かめてください。"
+		d.Error = "保存の結果が分かりませんでした（下流の応答を受け取れませんでした）。同じ内容でもう一度保存するか、開き直して確かめてください。"
 		h.renderPolicy(w, r, http.StatusServiceUnavailable, d)
 		return
 	case o.Err != nil:

@@ -163,7 +163,7 @@ func (h *Handler) fillRows(r *http.Request, rows []subscriberRow, staff bool) st
 		b, err := h.pv.VecgenBatchGet(ctx, vImsis)
 		if err != nil {
 			h.log.Warn("list: vecgen batch-get", "error", err)
-			errs = append(errs, "aka-vecgen")
+			errs = append(errs, sideLabel(db.SideVecgen))
 		} else {
 			got := map[string]*provisioner.VecgenSubscriber{}
 			for i := range b.Items {
@@ -180,7 +180,7 @@ func (h *Handler) fillRows(r *http.Request, rows []subscriberRow, staff bool) st
 		b, err := h.pv.RadiusBatchGet(ctx, rImsis)
 		if err != nil {
 			h.log.Warn("list: radius batch-get", "error", err)
-			errs = append(errs, "aka-radius")
+			errs = append(errs, sideLabel(db.SideRadius))
 		} else {
 			got := map[string]*provisioner.RadiusSubscriber{}
 			for i := range b.Items {
@@ -196,7 +196,7 @@ func (h *Handler) fillRows(r *http.Request, rows []subscriberRow, staff bool) st
 	if len(errs) == 0 {
 		return ""
 	}
-	return strings.Join(errs, "・") + " を読めませんでした。台帳の値だけを出しています（「-」の列）。"
+	return strings.Join(errs, "・") + "を読めませんでした。台帳の値だけを出しています（「-」の列）。"
 }
 
 // ---- 詳細 ----
@@ -321,9 +321,9 @@ func drifts(e db.Entry, d subscriberData) []string {
 		switch {
 		case errMsg != "":
 		case present && !got:
-			out = append(out, sideLabel(side)+"は台帳では「"+stateLabel(state)+"」ですが、下流にありません（aka-ossbss の外で削除された可能性があります）。")
+			out = append(out, sideLabel(side)+"は台帳では「"+stateLabel(state)+"」ですが、下流にありません（この画面の外で削除された可能性があります）。")
 		case !present && got:
-			out = append(out, sideLabel(side)+"は台帳にはありませんが、下流にあります（aka-ossbss の外で登録された可能性があります）。")
+			out = append(out, sideLabel(side)+"は台帳にはありませんが、下流にあります（この画面の外で登録された可能性があります）。")
 		case present && state != gotState:
 			out = append(out, sideLabel(side)+"の状態が、台帳（"+stateLabel(state)+"）と下流（"+stateLabel(gotState)+"）で違います。")
 		}

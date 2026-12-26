@@ -2,8 +2,9 @@
 {{with .Data -}}
 <h1 class="text-2xl font-bold mb-4">監査ログ</h1>
 {{template "audit-tabs" .Tabs}}
-<p class="mb-2">aka-ossbss の監査ログ（利用者の変更操作）。新しい順。{{if not .Filter.Selectable}}あなたのテナントが対象のものだけを出します。{{end}}</p>
-<p class="text-sm text-base-content/60 mb-4">トレースID は、aka-provisioner と下流の監査ログと同じ値です。結果が分からなかった操作は、内容の result が unknown です。</p>
+{{- /* テナントの利用者（テナントを選べない人）には、製品と部品の名前を出さない（v1.5.0 の V5-5）。 */}}
+<p class="mb-2">{{if .Filter.Selectable}}aka-ossbss の監査ログ（利用者の変更操作）。新しい順。{{else}}この画面での変更操作の記録です。新しい順。あなたのテナントが対象のものだけを出します。{{end}}</p>
+<p class="text-sm text-base-content/60 mb-4">{{if .Filter.Selectable}}トレースID は、aka-provisioner と下流の監査ログと同じ値です。{{end}}結果が分からなかった操作は、内容の result が unknown です。</p>
 
 <form method="get" action="/audit" class="flex flex-wrap items-end gap-2 mb-4">
   {{- if .Filter.Selectable}}

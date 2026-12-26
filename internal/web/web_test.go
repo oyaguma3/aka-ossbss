@@ -33,11 +33,13 @@ var discard = slog.New(slog.DiscardHandler)
 // テナントは 10（テナントA）と 20（テナントB）。テナントユーザー a とテナント管理者 b はテナントA に属する。
 // 台帳は db.Transition で書く（本物の DB と同じ移り方）。
 type fakeDB struct {
-	mu       sync.Mutex
-	version  int
-	err      error
-	accounts map[string]db.Account
-	tenants  []db.Tenant
+	mu      sync.Mutex
+	version int
+	err     error
+	// versionErr は、スキーマのバージョンの読み取りだけを失敗させる（ダッシュボードの「データベース」の欄の切断の表示）。
+	versionErr error
+	accounts   map[string]db.Account
+	tenants    []db.Tenant
 	// subs は台帳、events は状態の事実。
 	subs   map[string]db.Entry
 	events []db.ChargingEvent
@@ -85,7 +87,7 @@ func (f *fakeDB) SchemaVersion(ctx context.Context) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	return f.version, f.err
+	return f.version, cmp.Or(f.err, f.versionErr)
 }
 func (f *fakeDB) AccountByEmail(_ context.Context, email string) (db.Account, error) {
 	f.mu.Lock()

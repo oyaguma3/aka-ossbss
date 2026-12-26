@@ -32,15 +32,27 @@ func stateLabel(s string) string {
 	return cmp.Or(stateLabels[s], s)
 }
 
-// sideLabel は加入者のデータの側の名前を返す。
+// sideLabel は加入者のデータの側の名前を返す。テナントの利用者（A・B）にも出す文に使うので、部品の名前（aka-vecgen・
+// aka-radius）は入れない（v1.5.0 の V5-11）。運用担当・システム管理者に部品との対応を見せる所は、sideProduct を添える。
 func sideLabel(s db.Side) string {
 	switch s {
 	case db.SideVecgen:
-		return "vecgen 側（aka-vecgen）"
+		return "vecgen 側"
 	case db.SideRadius:
-		return "radius 側（aka-radius）"
+		return "radius 側"
 	}
 	return "下流"
+}
+
+// sideProduct は、側のデータを持つ部品の名前を返す（C・D の画面だけに出す）。
+func sideProduct(s db.Side) string {
+	switch s {
+	case db.SideVecgen:
+		return "aka-vecgen"
+	case db.SideRadius:
+		return "aka-radius"
+	}
+	return ""
 }
 
 // formatOctets は通信量（octets）を、単位をつけた読みやすい形にする（例: 512 B、1.5 KiB、20.0 MiB）。
