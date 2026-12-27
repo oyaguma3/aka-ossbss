@@ -33,7 +33,7 @@
           <fieldset class="fieldset">
             <legend class="fieldset-legend">テナント</legend>
             {{template "tenant-select" (dict "Value" .Form.Tenant "Tenants" .Tenants)}}
-            {{- if .Form.Errors.tenant}}{{template "field-error" .Form.Errors.tenant}}{{else}}<p class="label whitespace-normal">テナントユーザーとテナント管理者は必須。運用担当とシステム管理者は選ばない</p>{{end}}
+            {{- if .Form.Errors.tenant}}{{template "field-error" .Form.Errors.tenant}}{{else}}<p class="label">テナントユーザーとテナント管理者は必須。運用担当とシステム管理者は選ばない</p>{{end}}
           </fieldset>
           {{- end}}
         </div>

@@ -30,6 +30,17 @@
   display: none;
 }
 
+/* 入力欄の下の説明と誤りの文（<p class="label">。画面仕様 §1.1）。daisyUI の label は 1 行の並び（inline-flex、折り返さない）なので、
+   そのままだと、長い文が箱からはみ出し、文の途中に <code> などの要素があると「文・要素・文」が横に並ぶ別々の箱に割れる。
+   段落として使うときは、普通の文として流し、幅で折り返す。チェックボックスの行（<label class="label">）は変えない。 */
+p.label {
+  display: block;
+  white-space: normal;
+}
+p.label code {
+  overflow-wrap: anywhere;
+}
+
 /* コピーする値（部品 copy-value。static/copy.js。画面仕様 §1.10）。ホスト名やポートのように、別の画面へ写す値を、
    本文より大きい等幅の字で出し、横に「コピー」のボタンを並べる。値は 1 回押すと全体が選ばれる（ボタンが出ないときの写し方）。 */
 .copy-value {

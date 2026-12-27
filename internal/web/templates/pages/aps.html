@@ -72,7 +72,7 @@
         <fieldset class="fieldset">
           <legend class="fieldset-legend">CSR（PEM）</legend>
           <textarea name="csr" rows="6" class="textarea font-mono w-full{{if index .Errors "csr"}} textarea-error{{end}}">{{.CSR}}</textarea>
-          {{- if index .Errors "csr"}}{{template "field-error" (index .Errors "csr")}}{{else}}<p class="label whitespace-normal">鍵は顧客の手元で作り、外に出しません。例: <code>openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ap.key -out ap.csr -subj "/CN=ap"</code>。Box（用途 Box のグループ）は、Box の画面の「証明書 → 鍵と CSR を作成」で作った CSR を貼ります。</p>{{end}}
+          {{- if index .Errors "csr"}}{{template "field-error" (index .Errors "csr")}}{{else}}<p class="label">鍵は顧客の手元で作り、外に出しません。例: <code>openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ap.key -out ap.csr -subj "/CN=ap"</code>。Box（用途 Box のグループ）は、Box の画面の「証明書 → 鍵と CSR を作成」で作った CSR を貼ります。</p>{{end}}
         </fieldset>
         <button type="submit" class="btn btn-primary mt-2">登録して発行する</button>
       </form>

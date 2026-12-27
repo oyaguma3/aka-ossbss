@@ -40,6 +40,10 @@ func TestListScroll(t *testing.T) {
 		return Math.abs(b.top - best.top) < 0.6 && Math.abs(b.bottom - best.bottom) < 0.6 ? "ok" : "top " + (b.top - best.top) + " bottom " + (b.bottom - best.bottom); })()`
 	admin.do("open the tenants", open(ops+"/tenants"), visible(`form[hx-post="/tenants"]`))
 	admin.waitEval("the create button is aligned", fmt.Sprintf(aligned, `form[hx-post="/tenants"]`), "ok")
+	// 入力欄の下の説明の文は、段落として流れる（画面仕様 §1.1）。daisyUI の label のまま（横に並べる箱・折り返さない）だと、
+	// 文の途中に <code> があるときに「文・要素・文」の 3 つの箱に割れ、長い文は箱からはみ出す。
+	admin.waitEval("the hint under a field flows as a paragraph", `(() => { const p = document.querySelector('form[hx-post="/tenants"] p.label');
+		if (!p) return "no hint"; const cs = getComputedStyle(p); return cs.display + " " + cs.whiteSpace; })()`, "block normal")
 
 	// 絞り込みの日時の欄（type="datetime-local"）は、URL の値（分まで・秒まで）をブラウザーが受けて入力欄に戻す（画面仕様 §1.9）。
 	admin.do("open the sessions", open(ops+"/sessions?from=2026-12-01T10:00&to=2026-12-01T10:30:15"), visible(`form[action="/sessions"]`))
