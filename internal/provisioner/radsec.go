@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"encoding/json/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -179,6 +180,20 @@ type CAStatus struct {
 	URNPrefix string `json:"urnPrefix"`
 	DNSDomain string `json:"dnsDomain"`
 	CAs       []CA   `json:"cas"`
+}
+
+// DNSDomain は名前のドメインを radsec-ca の /status から読む（サーバー証明書の SAN を作るのは radsec-ca なので、設定を別に持たない。OB13）。読めなければ空。
+func (s Status) DNSDomain() string {
+	for _, d := range s.Downstreams {
+		if d.Name != DownstreamCA || len(d.Status) == 0 {
+			continue
+		}
+		var c CAStatus
+		if json.Unmarshal(d.Status, &c) == nil {
+			return c.DNSDomain
+		}
+	}
+	return ""
 }
 
 // CAStatus は radsec-ca の状態を読む。

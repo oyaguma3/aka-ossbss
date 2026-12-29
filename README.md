@@ -87,6 +87,8 @@ DB のバックアップと戻しは `scripts/backup-db.sh`・`scripts/restore-d
 | `OSSBSS_EDGE_CAPACITY_DEFAULT` | エッジの容量の既定（新しいエッジのフォームの初期値） | `150` |
 | `OSSBSS_RADSEC_RECONCILE_INTERVAL` | 中央の整合のループの間隔（1 分〜1 時間） | `1m` |
 | `OSSBSS_RADSEC_RENEW_AT` | エッジの証明書の更新を確かめる毎日の時刻（日本時間） | `05:00` |
+| `OSSBSS_RADSEC_DNS_INTERVAL` | DNS のレコード（エッジの名前とスロットの名前）が登録されているかを確かめる間隔（1 分〜24 時間。`0` で止める） | `10m` |
+| `OSSBSS_RADSEC_DNS_SERVERS` | 聞く先の DNS のサーバー（`アドレス:ポート` のカンマ区切り）。空なら、ドメインの権威サーバーを自分で探して直接聞く | （空） |
 | `OSSBSS_BULK_CONCURRENCY` | 一括投入の同時の呼び出しの数（1〜8） | `5` |
 | `OSSBSS_RECONCILE_AT`・`OSSBSS_RECONCILE_MAX_FIXES` | 毎日の突き合わせの時刻（日本時間）と、自動で直す数の上限 | `04:00`・`1000` |
 | `OSSBSS_USAGE_IMPORT_AT` | 毎日の利用集計の取り込みの時刻（日本時間） | `03:00` |

@@ -25,6 +25,7 @@ import (
 	"github.com/oyaguma3/aka-ossbss/internal/charging"
 	"github.com/oyaguma3/aka-ossbss/internal/config"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
+	"github.com/oyaguma3/aka-ossbss/internal/dnscheck"
 	"github.com/oyaguma3/aka-ossbss/internal/kek"
 	"github.com/oyaguma3/aka-ossbss/internal/login"
 	"github.com/oyaguma3/aka-ossbss/internal/radsec"
@@ -199,7 +200,9 @@ func serve(ctx context.Context) error {
 	bill := charging.New(charging.Options{Log: log, DB: d, PV: pv, Audit: &audit.Recorder{DB: d, Files: auditFiles, Log: log}, Base: bgCtx})
 	// 中央の整合のループ（設計概要 §13。段階 4-4）。
 	loop := radsec.New(radsec.Options{Log: log, DB: d, PV: pv, Audit: &audit.Recorder{DB: d, Files: auditFiles, Log: log}})
-	sched, err := newScheduler(cfg, log, d, jobs, rec, bill, loop, auditFiles)
+	// DNS のレコードの登録を確かめる（v1.5.1）。間隔が 0 なら定期には動かさない（画面の「今すぐ確かめる」は使える）。
+	dnsCheck := dnscheck.New(dnscheck.Options{Log: log, DB: d, Status: pv, Resolver: &dnscheck.Authoritative{Servers: cfg.RadsecDNSServers}})
+	sched, err := newScheduler(cfg, log, d, jobs, rec, bill, loop, dnsCheck, auditFiles)
 	if err != nil {
 		return err
 	}
@@ -280,8 +283,8 @@ const retentionAt = "04:30"
 const chargingCloseAt = "06:00"
 
 // newScheduler は定期の処理を組み立てる（設計概要 §16）。
-func newScheduler(cfg config.Config, log *slog.Logger, d *db.DB, jobs *bulk.Runner, rec *reconcile.Runner, bill *charging.Runner, loop *radsec.Runner, files *audit.Files) (*scheduler.Scheduler, error) {
-	return scheduler.New(scheduler.Options{Log: log, DB: d, Jobs: []scheduler.Job{
+func newScheduler(cfg config.Config, log *slog.Logger, d *db.DB, jobs *bulk.Runner, rec *reconcile.Runner, bill *charging.Runner, loop *radsec.Runner, dns *dnscheck.Checker, files *audit.Files) (*scheduler.Scheduler, error) {
+	list := []scheduler.Job{
 		{Name: "reconcile", Daily: cfg.ReconcileAt, Run: rec.RunScheduled},
 		{Name: "check-needed", Every: 5 * time.Minute, Run: rec.CheckMarked},
 		{Name: charging.JobUsageImport, Daily: cfg.UsageImportAt, Run: bill.RunImport},
@@ -311,7 +314,11 @@ func newScheduler(cfg config.Config, log *slog.Logger, d *db.DB, jobs *bulk.Runn
 			return fmt.Sprintf("消した行: 期限の切れたセッション %d、途中の状態 %d、30 日より古い試行の記録 %d・締め出し %d・招待 %d。",
 				s.Sessions, s.Flows, s.Attempts, s.Locks, s.Invites), err
 		}},
-	}})
+	}
+	if cfg.RadsecDNSInterval > 0 {
+		list = append(list, scheduler.Job{Name: "radsec-dns", Every: cfg.RadsecDNSInterval, Run: dns.RunScheduled})
+	}
+	return scheduler.New(scheduler.Options{Log: log, DB: d, Jobs: list})
 }
 
 // newIdentifier は、要求から利用者を決める方法を作る（Cloudflare Access の JWT、または開発用の設定）。

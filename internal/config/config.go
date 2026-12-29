@@ -36,6 +36,10 @@ type Config struct {
 	// RadsecReconcileInterval は中央の整合のループの間隔、RadsecRenewAt はエッジの証明書の更新を確かめる毎日の時刻（日本時間の HH:MM。OB22）。
 	RadsecReconcileInterval time.Duration
 	RadsecRenewAt           string
+	// RadsecDNSInterval は DNS のレコードの登録を確かめる間隔（0 なら確かめない。v1.5.1 の DN4）。
+	// RadsecDNSServers は聞く先の DNS のサーバー（"アドレス:ポート"。空ならドメインの権威サーバーを自分で探す）。
+	RadsecDNSInterval time.Duration
+	RadsecDNSServers  []string
 
 	// AccessTeamDomain は Cloudflare Access のチームのドメイン（例 example.cloudflareaccess.com）。
 	// AccessAUDs は Access のアプリの AUD タグ（カンマ区切りで複数）。両方を与えると Access の JWT で利用者を識別する。
@@ -215,6 +219,25 @@ func Load() (Config, error) {
 			errs = append(errs, errors.New("OSSBSS_RADSEC_RECONCILE_INTERVAL: must be a duration between 1m and 1h (e.g. 1m)"))
 		}
 		c.RadsecReconcileInterval = d
+	}
+	c.RadsecDNSInterval = 10 * time.Minute
+	if v := os.Getenv("OSSBSS_RADSEC_DNS_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		// 0 は確かめない。スケジューラーが 1 分ごとに確かめるので、1 分より短い間隔は効かない。
+		if err != nil || (d != 0 && (d < time.Minute || d > 24*time.Hour)) {
+			errs = append(errs, errors.New("OSSBSS_RADSEC_DNS_INTERVAL: must be 0 (off) or a duration between 1m and 24h (e.g. 10m)"))
+		}
+		c.RadsecDNSInterval = d
+	}
+	for _, v := range strings.Split(os.Getenv("OSSBSS_RADSEC_DNS_SERVERS"), ",") {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		if _, err := netip.ParseAddrPort(v); err != nil {
+			errs = append(errs, errors.New("OSSBSS_RADSEC_DNS_SERVERS: must be a comma-separated list of address:port (e.g. 203.0.113.1:53)"))
+			break
+		}
+		c.RadsecDNSServers = append(c.RadsecDNSServers, v)
 	}
 	if _, err := time.Parse("15:04", c.RadsecRenewAt); err != nil {
 		errs = append(errs, errors.New("OSSBSS_RADSEC_RENEW_AT: must be HH:MM"))

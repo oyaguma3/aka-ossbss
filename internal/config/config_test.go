@@ -341,3 +341,32 @@ func TestLoadLogin(t *testing.T) {
 		})
 	}
 }
+
+// TestRadsecDNSSettings は DNS のレコードの登録を確かめる設定を確かめる（v1.5.1 の DN4）。
+func TestRadsecDNSSettings(t *testing.T) {
+	setAccess(t)
+	c, err := Load()
+	if err != nil || c.RadsecDNSInterval != 10*time.Minute || len(c.RadsecDNSServers) != 0 {
+		t.Errorf("defaults = %v, %v, %v", c.RadsecDNSInterval, c.RadsecDNSServers, err)
+	}
+	// 0 は確かめない。
+	t.Setenv("OSSBSS_RADSEC_DNS_INTERVAL", "0")
+	t.Setenv("OSSBSS_RADSEC_DNS_SERVERS", "203.0.113.1:53, [2001:db8::1]:53")
+	if c, err := Load(); err != nil || c.RadsecDNSInterval != 0 || len(c.RadsecDNSServers) != 2 || c.RadsecDNSServers[1] != "[2001:db8::1]:53" {
+		t.Errorf("set = %v, %v, %v", c.RadsecDNSInterval, c.RadsecDNSServers, err)
+	}
+	for _, v := range []string{"30s", "25h", "abc"} {
+		t.Setenv("OSSBSS_RADSEC_DNS_INTERVAL", v)
+		if _, err := Load(); err == nil {
+			t.Errorf("OSSBSS_RADSEC_DNS_INTERVAL=%s was accepted", v)
+		}
+	}
+	t.Setenv("OSSBSS_RADSEC_DNS_INTERVAL", "5m")
+	// サーバーは「アドレス:ポート」だけ（名前を書くと、その名前を引くところで同じ問題に当たる）。
+	for _, v := range []string{"ns.example.net:53", "203.0.113.1"} {
+		t.Setenv("OSSBSS_RADSEC_DNS_SERVERS", v)
+		if _, err := Load(); err == nil {
+			t.Errorf("OSSBSS_RADSEC_DNS_SERVERS=%s was accepted", v)
+		}
+	}
+}
