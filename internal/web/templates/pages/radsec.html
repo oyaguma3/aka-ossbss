@@ -12,12 +12,29 @@
     {{- if not .Domain}}
     <div role="alert" class="alert alert-warning"><span>radsec-ca に届かないので、名前のドメインを読めません。</span></div>
     {{- else}}
+    {{- with .Message}}<div role="status" class="alert alert-info mb-2"><span>{{.}}</span></div>{{end}}
+    {{- with .Error}}<div role="alert" class="alert alert-error mb-2"><span>{{.}}</span></div>{{end}}
     <p class="text-sm text-base-content/60">登録は人が行います。エッジの名前に A レコードを 1 つ持ち、テナントのスロットはそこへの CNAME にします（エッジのアドレスが変わっても 1 件の直しで済みます）。</p>
-    <table class="table table-sm font-mono">
-      <thead><tr><th>名前</th><th>種類</th><th>値</th><th></th></tr></thead>
+    <p class="text-sm text-base-content/60">名前を引いたアドレスが、エッジの公開のアドレスと同じかを定期に確かめます（ドメインの DNS のサーバーに直接聞きます）。足したばかりの名前は 30 分のあいだ「登録待ち」と出ます。</p>
+    <div class="flex flex-wrap items-center gap-3 mb-2" id="dns-status">
+      {{- if .Checked}}
+      <span class="text-sm">{{if .Problems}}<span class="badge badge-error badge-sm">未登録・食い違い {{.Problems}} 件</span>{{else}}<span class="badge badge-success badge-outline badge-sm">未登録・食い違いなし</span>{{end}}
+        {{- if .Unknown}} <span class="badge badge-warning badge-sm">確かめられない {{.Unknown}} 件</span>{{end}}
+        <span class="text-base-content/60">（{{datetime .CheckedAt}} に確かめた結果）</span></span>
+      {{- if .ProblemsOnly}}<a class="link text-sm" href="/radsec/dns">全部を出す</a>{{else if .Problems}}<a class="link text-sm" href="/radsec/dns?state=problem">未登録・食い違いだけを出す</a>{{end}}
+      {{- else}}
+      <span class="text-sm text-base-content/60">登録されているかは、まだ確かめていません。</span>
+      {{- end}}
+      {{- if .CanCheck}}
+      <form method="post" action="/radsec/dns/check"><button type="submit" class="btn btn-sm btn-outline">今すぐ確かめる</button></form>
+      {{- end}}
+    </div>
+    <table class="table table-sm font-mono" id="dns-records">
+      <thead><tr><th>名前</th><th>種類</th><th>値</th><th>登録</th><th>引けたアドレス</th><th></th></tr></thead>
       <tbody>
-        {{- range .EdgeRecords}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td><td></td></tr>{{end}}
-        {{- range .SlotRecords}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td><td class="font-sans text-sm">{{.Note}}</td></tr>{{end}}
+        {{- range .EdgeRecords}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td>{{template "dns-check" .Check}}<td></td></tr>{{end}}
+        {{- range .SlotRecords}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td>{{template "dns-check" .Check}}<td class="font-sans text-sm">{{.Note}}</td></tr>{{end}}
+        {{- if and .ProblemsOnly (not .EdgeRecords) (not .SlotRecords)}}<tr><td colspan="6" class="font-sans">未登録・食い違いのレコードはありません。</td></tr>{{end}}
       </tbody>
     </table>
     {{- end}}

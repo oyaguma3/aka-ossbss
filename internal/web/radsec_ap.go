@@ -312,7 +312,7 @@ func (h *Handler) renderAP(w http.ResponseWriter, r *http.Request, id int64, sta
 	if st, ok := h.radsecStatus(r); ok {
 		d.Domain = dnsDomain(st)
 	}
-	d.Endpoints = slotEndpoints(rad.Slug, d.Domain, ps, addrs)
+	d.Endpoints = markNotReady(slotEndpoints(rad.Slug, d.Domain, ps, addrs), h.dnsChecks(r.Context()))
 	if ap.Kind == db.KindGroup && ap.Purpose == "box" {
 		d.Box = boxGuideOf(d.Endpoints)
 	}

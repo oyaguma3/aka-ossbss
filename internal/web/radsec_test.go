@@ -37,7 +37,10 @@ type fakeRadsec struct {
 	nextID    int64
 	expiring  []db.ExpiringAPCert
 	rollouts  []db.Rollout
+	dns       []db.DNSCheck
 }
+
+func (f *fakeRadsec) DNSChecks(context.Context) ([]db.DNSCheck, error) { return f.dns, nil }
 
 func (f *fakeRadsec) EdgeRollouts(_ context.Context, edge string, limit int) ([]db.Rollout, error) {
 	var out []db.Rollout
@@ -395,6 +398,8 @@ type radsecEnv struct {
 	db *fakeDB
 	pv *fakePV
 	rs *fakeRadsec
+	// dns は DNS の確かめ（nil なら「今すぐ確かめる」を出さない）。
+	dns RadsecDNS
 }
 
 func newRadsecEnv(t *testing.T) *radsecEnv {
@@ -409,7 +414,7 @@ func newRadsecEnv(t *testing.T) *radsecEnv {
 
 func (e *radsecEnv) as(email string) http.Handler {
 	e.t.Helper()
-	h, err := New(Options{Log: discard, Version: "test", DB: e.db, Identifier: auth.Dev(email), Provisioner: e.pv, AuditFiles: audit.NewFiles(e.t.TempDir(), 14), Radsec: e.rs})
+	h, err := New(Options{Log: discard, Version: "test", DB: e.db, Identifier: auth.Dev(email), Provisioner: e.pv, AuditFiles: audit.NewFiles(e.t.TempDir(), 14), Radsec: e.rs, RadsecDNS: e.dns})
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -26,7 +26,9 @@ const (
 	ActionBroughtRefreshCRL = "radsec.brought.crl_refresh"
 	ActionBroughtRemove     = "radsec.brought.remove"
 	ActionRadsecRetry       = "radsec.apply.retry"
-	ActionEdgeOrphanDelete  = "radsec.edge.orphan_delete"
+	// ActionRadsecDNSCheck は DNS のレコードの登録を今すぐ確かめたこと（v1.5.1）。
+	ActionRadsecDNSCheck   = "radsec.dns.check"
+	ActionEdgeOrphanDelete = "radsec.edge.orphan_delete"
 	// 反映し直し（段階 6-0 の U6-8）。
 	ActionRolloutStart  = "radsec.rollout.start"
 	ActionRolloutResume = "radsec.rollout.resume"

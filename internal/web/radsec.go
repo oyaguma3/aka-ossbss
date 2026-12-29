@@ -18,6 +18,7 @@ import (
 	"github.com/oyaguma3/aka-ossbss/internal/audit"
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
+	"github.com/oyaguma3/aka-ossbss/internal/dnscheck"
 	"github.com/oyaguma3/aka-ossbss/internal/provisioner"
 	"github.com/oyaguma3/aka-ossbss/internal/radsec"
 )
@@ -28,6 +29,7 @@ import (
 // RadsecStore は RadSec の画面が使う DB の操作。*db.DB が満たす。
 type RadsecStore interface {
 	Edges(ctx context.Context) ([]db.Edge, error)
+	DNSChecks(ctx context.Context) ([]db.DNSCheck, error)
 	EdgeByID(ctx context.Context, id string) (db.Edge, error)
 	CreateEdge(ctx context.Context, e db.Edge, by string) error
 	UpdateEdge(ctx context.Context, e db.Edge) (db.Edge, error)
@@ -111,29 +113,78 @@ func (h *Handler) radsecStatus(r *http.Request) (provisioner.Status, bool) {
 	return st, true
 }
 
-// dnsDomain は名前のドメインを radsec-ca の /status から読む（サーバー証明書の SAN を作るのは radsec-ca なので、設定を別に持たない。OB13）。
-func dnsDomain(st provisioner.Status) string {
-	for _, d := range st.Downstreams {
-		if d.Name != provisioner.DownstreamCA || len(d.Status) == 0 {
-			continue
-		}
-		var s provisioner.CAStatus
-		if json.Unmarshal(d.Status, &s) == nil {
-			return s.DNSDomain
-		}
-	}
-	return ""
-}
+// dnsDomain は名前のドメインを radsec-ca の /status から読む。
+func dnsDomain(st provisioner.Status) string { return st.DNSDomain() }
 
 // edgeDNSName はエッジの DNS の名前（A レコード）、slotDNSName はスロットの DNS の名前（エッジの名前への CNAME）。
-func edgeDNSName(edge, domain string) string { return edge + "." + domain }
-func slotDNSName(slot, slug, domain string) string {
-	return slot + "." + slug + "." + domain
-}
+func edgeDNSName(edge, domain string) string       { return dnscheck.EdgeName(edge, domain) }
+func slotDNSName(slot, slug, domain string) string { return dnscheck.SlotName(slot, slug, domain) }
 
 // dnsRecord は DNS に登録する 1 件。
 type dnsRecord struct {
 	Name, Type, Value, Note string
+	// Check は名前を確かめた結果（まだ確かめていなければ nil。v1.5.1）。
+	Check *dnsView
+}
+
+// dnsView は DNS の名前を確かめた結果の見せ方。
+type dnsView struct {
+	db.DNSCheck
+	// Label は状態の名前、Badge はバッジの色のクラス。Problem は警告に数えるか（登録待ちでない未登録と、食い違い）。
+	Label, Badge string
+	Problem      bool
+}
+
+// dnsViewOf は確かめた結果を見せ方に直す。
+func dnsViewOf(c db.DNSCheck, now time.Time) *dnsView {
+	v := &dnsView{DNSCheck: c, Problem: c.Problem(now)}
+	switch {
+	case c.State == db.DNSOK:
+		v.Label, v.Badge = "一致", "badge-success badge-outline"
+	case c.Pending(now):
+		v.Label, v.Badge = "登録待ち", "badge-ghost"
+	case c.State == db.DNSMissing:
+		v.Label, v.Badge = "未登録", "badge-error"
+	case c.State == db.DNSMismatch:
+		v.Label, v.Badge = "食い違い", "badge-error"
+	default:
+		v.Label, v.Badge = "確かめられない", "badge-warning"
+	}
+	return v
+}
+
+// dnsChecks は DNS の名前を確かめた結果を名前から引けるようにして返す。読めなければ空（画面は結果なしで出す）。
+func (h *Handler) dnsChecks(ctx context.Context) map[string]db.DNSCheck {
+	cs, err := h.radsec.DNSChecks(ctx)
+	if err != nil {
+		h.log.Warn("dns checks", "error", err)
+		return nil
+	}
+	out := make(map[string]db.DNSCheck, len(cs))
+	for _, c := range cs {
+		out[c.Name] = c
+	}
+	return out
+}
+
+// withChecks はレコードに確かめた結果を付ける。
+func withChecks(recs []dnsRecord, checks map[string]db.DNSCheck, now time.Time) []dnsRecord {
+	for i := range recs {
+		if c, ok := checks[recs[i].Name]; ok {
+			recs[i].Check = dnsViewOf(c, now)
+		}
+	}
+	return recs
+}
+
+// markNotReady は、名前がまだ引けない接続先に印を付ける（テナントの利用者にも出す。DN7）。
+func markNotReady(eps []slotEndpoint, checks map[string]db.DNSCheck) []slotEndpoint {
+	for i := range eps {
+		if c, ok := checks[eps[i].Name]; ok && eps[i].Name != "" && c.State == db.DNSMissing {
+			eps[i].NotReady = true
+		}
+	}
+	return eps
 }
 
 // slotRecords は配置の DNS のレコードを返す。移動の途中は、新しい配置の行で書き換えの先を示す（古い配置の行は出さない）。
@@ -163,6 +214,8 @@ func slotRecords(slug, domain string, ps []db.Placement) []dnsRecord {
 // A・B にも出すので、エッジの ID は持たない（OB16）。
 type slotEndpoint struct {
 	Slot, Name, Addr, NewAddr string
+	// NotReady は、名前がまだ DNS で引けないか（登録を待っている。v1.5.1 の DN7）。
+	NotReady bool
 }
 
 // slotEndpoints は配置からスロットごとの接続先を作る（スロットの順）。addrs はエッジの ID から公開のアドレス。
@@ -802,6 +855,15 @@ type radsecListData struct {
 	Domain string
 	// EdgeRecords はエッジの A レコード、SlotRecords はスロットの CNAME（全テナント）。
 	EdgeRecords, SlotRecords []dnsRecord
+	// 以下は DNS の名前を確かめた結果（v1.5.1）。Checked は 1 件でも確かめてあるか、CheckedAt は一番新しい確かめの時刻。
+	// Problems は警告に数える件数、Unknown は確かめられなかった件数。ProblemsOnly は問題のある行だけに絞っているか。
+	// CanCheck は「今すぐ確かめる」を出すか。Message・Error は確かめた結果の文。
+	Checked           bool
+	CheckedAt         time.Time
+	Problems, Unknown int
+	ProblemsOnly      bool
+	CanCheck          bool
+	Message, Error    string
 }
 
 // radsecRow は全テナントの一覧の 1 行。
@@ -810,12 +872,45 @@ type radsecRow struct {
 	State radsecState
 }
 
-func (h *Handler) radsecList(w http.ResponseWriter, r *http.Request) { h.renderRadsecList(w, r, "") }
+func (h *Handler) radsecList(w http.ResponseWriter, r *http.Request) {
+	h.renderRadsecList(w, r, "", http.StatusOK, nil)
+}
 
 // radsecDNS は DNS に登録するレコードのタブ。
-func (h *Handler) radsecDNS(w http.ResponseWriter, r *http.Request) { h.renderRadsecList(w, r, "dns") }
+func (h *Handler) radsecDNS(w http.ResponseWriter, r *http.Request) {
+	h.renderRadsecList(w, r, "dns", http.StatusOK, nil)
+}
 
-func (h *Handler) renderRadsecList(w http.ResponseWriter, r *http.Request, tab string) {
+// dnsCheckTimeout は「今すぐ確かめる」の上限。
+const dnsCheckTimeout = 60 * time.Second
+
+// radsecDNSCheck は DNS の名前を今すぐ確かめる（運用担当・システム管理者。DN4）。
+func (h *Handler) radsecDNSCheck(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOp(w, r, authz.RadsecConfig) {
+		return
+	}
+	if h.dnsCheck == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), dnsCheckTimeout)
+	res, err := h.dnsCheck.Run(ctx)
+	cancel()
+	if err != nil {
+		h.log.Warn("dns check", "error", err)
+		h.renderRadsecList(w, r, "dns", http.StatusBadGateway, func(d *radsecListData) {
+			d.Error = "確かめられませんでした。aka-provisioner と radsec-ca に届くか、少し待ってからもう一度試してください。"
+		})
+		return
+	}
+	if !res.Busy && res.Domain != "" {
+		h.record(r, audit.ActionRadsecDNSCheck, "", authz.NoTenant, map[string]any{"total": res.Total, "ok": res.OK, "pending": res.Pending,
+			"missing": res.Missing, "mismatch": res.Mismatch, "unknown": res.Unknown})
+	}
+	h.renderRadsecList(w, r, "dns", http.StatusOK, func(d *radsecListData) { d.Message = res.Summary() })
+}
+
+func (h *Handler) renderRadsecList(w http.ResponseWriter, r *http.Request, tab string, status int, mutate func(*radsecListData)) {
 	if !h.requireOp(w, r, authz.RadsecConfig) {
 		return
 	}
@@ -825,12 +920,16 @@ func (h *Handler) renderRadsecList(w http.ResponseWriter, r *http.Request, tab s
 	if err == nil {
 		edges, err = h.radsec.Edges(ctx)
 	}
+	var checks map[string]db.DNSCheck
+	if err == nil && tab == "dns" {
+		checks = h.dnsChecks(ctx)
+	}
 	cancel()
 	if err != nil {
 		h.dbUnavailable(w, r, err)
 		return
 	}
-	d := radsecListData{Tab: tab}
+	d := radsecListData{Tab: tab, CanCheck: h.dnsCheck != nil, ProblemsOnly: r.URL.Query().Get("state") == "problem"}
 	if st, ok := h.radsecStatus(r); ok {
 		d.Domain = dnsDomain(st)
 	}
@@ -845,7 +944,34 @@ func (h *Handler) renderRadsecList(w http.ResponseWriter, r *http.Request, tab s
 			d.EdgeRecords = append(d.EdgeRecords, dnsRecord{Name: edgeDNSName(e.ID, d.Domain), Type: "A", Value: e.PublicAddr})
 		}
 	}
-	h.render(w, r, http.StatusOK, "radsec", "RadSec", d)
+	if tab == "dns" {
+		now := time.Now()
+		d.EdgeRecords, d.SlotRecords = withChecks(d.EdgeRecords, checks, now), withChecks(d.SlotRecords, checks, now)
+		for _, recs := range []*[]dnsRecord{&d.EdgeRecords, &d.SlotRecords} {
+			for _, rec := range *recs {
+				if rec.Check == nil {
+					continue
+				}
+				d.Checked = true
+				if rec.Check.CheckedAt.After(d.CheckedAt) {
+					d.CheckedAt = rec.Check.CheckedAt
+				}
+				if rec.Check.Problem {
+					d.Problems++
+				}
+				if rec.Check.State == db.DNSUnknown {
+					d.Unknown++
+				}
+			}
+			if d.ProblemsOnly {
+				*recs = slices.DeleteFunc(*recs, func(rec dnsRecord) bool { return rec.Check == nil || !rec.Check.Problem })
+			}
+		}
+	}
+	if mutate != nil {
+		mutate(&d)
+	}
+	h.render(w, r, status, "radsec", "RadSec", d)
 }
 
 // ---- テナントの RadSec の設定と配置 ----
@@ -1069,9 +1195,10 @@ func (h *Handler) renderTenantRadsec(w http.ResponseWriter, r *http.Request, id 
 			h.dbUnavailable(w, r, err)
 			return
 		}
-		d.Endpoints = slotEndpoints(rad.Slug, d.Domain, ps, addrs)
+		checks := h.dnsChecks(ctx)
+		d.Endpoints = markNotReady(slotEndpoints(rad.Slug, d.Domain, ps, addrs), checks)
 		if d.Domain != "" && d.Staff {
-			d.Records = slotRecords(rad.Slug, d.Domain, ps)
+			d.Records = withChecks(slotRecords(rad.Slug, d.Domain, ps), checks, time.Now())
 		}
 	}
 	if mutate != nil {
@@ -1456,6 +1583,8 @@ type radsecSummary struct {
 	// Stale はコンテナのひな形か設定の書き方が古いテナントのあるエッジと、その数。StoppedRollouts は反映し直しが止まったエッジ（段階 6-0）。
 	Stale           []staleEdge
 	StoppedRollouts []string
+	// DNSProblems は DNS のレコードの未登録・食い違いの数（登録待ちを除く。v1.5.1）。
+	DNSProblems int
 }
 
 // staleEdge は古いテナントのあるエッジ。
@@ -1478,7 +1607,7 @@ type radsecSummaryRow struct {
 
 // Clean は知らせることがないか。
 func (s radsecSummary) Clean() bool {
-	return len(s.Disconnected)+len(s.Failed)+len(s.EdgeCerts)+s.APsTotal+len(s.CRLs)+len(s.Stale)+len(s.StoppedRollouts) == 0
+	return len(s.Disconnected)+len(s.Failed)+len(s.EdgeCerts)+s.APsTotal+len(s.CRLs)+len(s.Stale)+len(s.StoppedRollouts)+s.DNSProblems == 0
 }
 
 // radsecSummaryAPs は欄に出す AP・グループの数の上限。
@@ -1538,6 +1667,11 @@ func (h *Handler) loadRadsecSummary(ctx context.Context, st *provisionerData) *r
 		return nil
 	}
 	s.APsTotal, s.APs = len(aps), aps[:min(len(aps), radsecSummaryAPs)]
+	for _, c := range h.dnsChecks(ctx) {
+		if c.Problem(now) {
+			s.DNSProblems++
+		}
+	}
 	for _, e := range edges {
 		if n := stale[e.ID]; n > 0 {
 			s.Stale = append(s.Stale, staleEdge{EdgeID: e.ID, Count: n})

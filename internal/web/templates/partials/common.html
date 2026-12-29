@@ -220,6 +220,9 @@
     {{- if .StoppedRollouts}}
     <div role="alert" class="alert alert-error mb-2"><span>反映し直しが止まったエッジがあります: {{range $i, $e := .StoppedRollouts}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e}}/rollouts">{{$e}}</a>{{end}}。失敗した理由を確かめて、続けるか取り消してください。</span></div>
     {{- end}}
+    {{- if .DNSProblems}}
+    <div role="alert" class="alert alert-warning mb-2" id="dns-warning"><span>DNS のレコードに未登録・食い違いがあります: {{.DNSProblems}} 件。<a class="link" href="/radsec/dns?state=problem">DNS に登録するレコード</a>で確かめて、登録してください。</span></div>
+    {{- end}}
     {{- if .Stale}}
     <div role="alert" class="alert alert-warning mb-2"><span>コンテナのひな形か設定の書き方が古いテナントのあるエッジ: {{range $i, $e := .Stale}}{{if $i}}、{{end}}<a class="link font-mono" href="/edges/{{$e.EdgeID}}/rollouts">{{$e.EdgeID}}</a>（{{$e.Count}}）{{end}}。エッジの画面で少しずつ反映し直してください。</span></div>
     {{- end}}
@@ -271,13 +274,19 @@
   <thead><tr><th>スロット</th><th>名前</th><th>IP アドレス</th></tr></thead>
   <tbody>
     {{- range .Endpoints}}
-    <tr><td class="font-mono">{{.Slot}}</td><td>{{if .Name}}{{template "copy-value" .Name}}{{else}}―{{end}}</td><td>{{template "copy-value" .Addr}}{{with .NewAddr}}<br><span class="text-warning">移動の途中です。移動の後は {{.}}</span>{{end}}</td></tr>
+    <tr><td class="font-mono">{{.Slot}}</td><td>{{if .Name}}{{template "copy-value" .Name}}{{if .NotReady}}<br><span class="text-warning text-sm dns-not-ready">この名前はまだ使えません（DNS への登録を待っています）。使えるようになってから AP に設定してください。</span>{{end}}{{else}}―{{end}}</td><td class="whitespace-nowrap">{{template "copy-value" .Addr}}{{with .NewAddr}}<br><span class="text-warning">移動の途中です。移動の後は {{.}}</span>{{end}}</td></tr>
     {{- end}}
   </tbody>
 </table>
 {{- if not .Domain}}<p class="text-sm text-warning">radsec-ca に届かないので、名前を出せません。</p>{{end}}
 <p class="text-sm text-base-content/60">AP には名前で設定します。名前を書けない AP だけ IP アドレスを書きます（スロットの移動やエッジの入れ替えで変わります。サーバー証明書には名前だけが入るので、名前と IP アドレスを照らし合わせる AP はつながりません）。</p>
 {{- else}}配置がまだありません。{{end}}
+{{- end}}
+
+{{/* dns-check は DNS の名前を確かめた結果の 2 つの欄（引数は *dnsView。まだ確かめていなければ nil。v1.5.1）。 */}}
+{{define "dns-check" -}}
+{{- if .}}<td class="font-sans whitespace-nowrap"><span class="badge badge-sm {{.Badge}}" title="{{datetime .CheckedAt}} に確かめた結果。この状態になったのは {{datetime .Since}}">{{.Label}}</span></td><td>{{.Detail}}</td>
+{{- else}}<td class="font-sans text-base-content/60">―</td><td></td>{{end}}
 {{- end}}
 
 {{/* invite-link は、出した直後の招待のリンク（引数はリンク。空なら出さない）。1 度だけ出し、出し直せない（設計概要 §5.4）。 */}}

@@ -127,8 +127,8 @@
       <h2 class="card-title">DNS に登録するレコード</h2>
       <p class="text-sm text-base-content/60">登録は人が行います。AP はこの名前でエッジにつなぎます。エッジの名前の A レコードは、RadSec の<a class="link" href="/radsec/dns">「DNS に登録するレコード」のタブ</a>にあります。</p>
       <table class="table table-sm font-mono">
-        <thead><tr><th>名前</th><th>種類</th><th>値</th><th></th></tr></thead>
-        <tbody>{{range .Records}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td><td class="font-sans text-sm">{{.Note}}</td></tr>{{end}}</tbody>
+        <thead><tr><th>名前</th><th>種類</th><th>値</th><th>登録</th><th>引けたアドレス</th><th></th></tr></thead>
+        <tbody>{{range .Records}}<tr><td>{{.Name}}</td><td>{{.Type}}</td><td>{{.Value}}</td>{{template "dns-check" .Check}}<td class="font-sans text-sm">{{.Note}}</td></tr>{{end}}</tbody>
       </table>
     </div>
   </div>

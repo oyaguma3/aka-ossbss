@@ -241,7 +241,7 @@ func serve(ctx context.Context) error {
 			"session_idle", cfg.LoginSessionIdle.String(), "session_max", cfg.LoginSessionMax.String())
 	}
 	h, err := web.New(web.Options{Log: log, Version: version, SiteName: cfg.SiteName, DB: d, Identifier: ident, Login: loginOpts, Provisioner: pv,
-		AuditFiles: auditFiles, InitialAdminEmail: cfg.InitialAdminEmail, KEK: key, Jobs: jobs, Reconciler: rec, Charging: bill, Radsec: d, RadsecLoop: loop, EdgeCapacity: cfg.EdgeCapacityDefault})
+		AuditFiles: auditFiles, InitialAdminEmail: cfg.InitialAdminEmail, KEK: key, Jobs: jobs, Reconciler: rec, Charging: bill, Radsec: d, RadsecLoop: loop, RadsecDNS: dnsCheck, EdgeCapacity: cfg.EdgeCapacityDefault})
 	if err != nil {
 		return err
 	}

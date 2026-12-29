@@ -19,6 +19,7 @@ import (
 	"github.com/oyaguma3/aka-ossbss/internal/auth"
 	"github.com/oyaguma3/aka-ossbss/internal/authz"
 	"github.com/oyaguma3/aka-ossbss/internal/db"
+	"github.com/oyaguma3/aka-ossbss/internal/dnscheck"
 	"github.com/oyaguma3/aka-ossbss/internal/kek"
 	"github.com/oyaguma3/aka-ossbss/internal/ledger"
 	"github.com/oyaguma3/aka-ossbss/internal/provisioner"
@@ -149,6 +150,11 @@ type ChargingRunner interface {
 	RegisterKey(ctx context.Context, armored, by string) (db.PGPKey, error)
 }
 
+// RadsecDNS は DNS のレコードの登録を確かめる処理（internal/dnscheck の Checker が満たす）。
+type RadsecDNS interface {
+	Run(ctx context.Context) (dnscheck.Result, error)
+}
+
 // RadsecLoop は中央の整合のループ（internal/radsec の Runner が満たす）。画面は DB に書いてループを起こすだけ（OB3）。
 type RadsecLoop interface {
 	Wake()
@@ -221,6 +227,7 @@ type Handler struct {
 	// radsec は RadSec の受け口の DB の操作、edgeCapacity はエッジの容量の既定。
 	radsec       RadsecStore
 	radsecLoop   RadsecLoop
+	dnsCheck     RadsecDNS
 	edgeCapacity int
 	// initialAdmin は最初のシステム管理者のメールアドレス（画面からの削除・降格・無効化を断る）。
 	initialAdmin string
@@ -258,7 +265,9 @@ type Options struct {
 	// Radsec は RadSec の受け口の DB の操作（*db.DB）。EdgeCapacity はエッジの容量の既定（OSSBSS_EDGE_CAPACITY_DEFAULT）。
 	Radsec RadsecStore
 	// RadsecLoop は中央の整合のループ（nil なら起こさない）。
-	RadsecLoop   RadsecLoop
+	RadsecLoop RadsecLoop
+	// RadsecDNS は DNS のレコードの登録を確かめる処理（nil なら「今すぐ確かめる」を出さない。v1.5.1）。
+	RadsecDNS    RadsecDNS
 	EdgeCapacity int
 }
 
@@ -269,7 +278,7 @@ func New(opts Options) (*Handler, error) {
 	}
 	h := &Handler{log: opts.Log, version: opts.Version, siteName: cmp.Or(opts.SiteName, defaultSiteName), db: opts.DB, ident: opts.Identifier, pv: opts.Provisioner,
 		ops: &ledger.Ops{DB: opts.DB, PV: opts.Provisioner, Log: opts.Log}, rec: &audit.Recorder{DB: opts.DB, Files: opts.AuditFiles, Log: opts.Log},
-		kek: opts.KEK, jobs: opts.Jobs, reconciler: opts.Reconciler, charging: opts.Charging, radsec: opts.Radsec, radsecLoop: opts.RadsecLoop, edgeCapacity: cmp.Or(opts.EdgeCapacity, defaultEdgeCapacity), initialAdmin: authz.NormalizeEmail(opts.InitialAdminEmail)}
+		kek: opts.KEK, jobs: opts.Jobs, reconciler: opts.Reconciler, charging: opts.Charging, radsec: opts.Radsec, radsecLoop: opts.RadsecLoop, dnsCheck: opts.RadsecDNS, edgeCapacity: cmp.Or(opts.EdgeCapacity, defaultEdgeCapacity), initialAdmin: authz.NormalizeEmail(opts.InitialAdminEmail)}
 	var err error
 	if opts.Login != nil {
 		if h.login, err = newLogin(*opts.Login); err != nil {
@@ -448,6 +457,7 @@ func (h *Handler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /edges/{id}/rollouts/{rollout}/cancel", h.wakeAfter(h.edgeRolloutAct("cancel")))
 	mux.HandleFunc("GET /radsec", h.radsecList)
 	mux.HandleFunc("GET /radsec/dns", h.radsecDNS)
+	mux.HandleFunc("POST /radsec/dns/check", h.radsecDNSCheck)
 	mux.HandleFunc("GET /tenants/{id}/radsec", h.tenantRadsec)
 	mux.HandleFunc("POST /tenants/{id}/radsec/enable", h.wakeAfter(h.radsecEnable))
 	mux.HandleFunc("POST /tenants/{id}/radsec/sources", h.wakeAfter(h.radsecSources))

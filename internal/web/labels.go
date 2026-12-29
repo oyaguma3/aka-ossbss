@@ -152,6 +152,7 @@ var auditActions = []struct{ Action, Label string }{
 	{audit.ActionBroughtUploadCRL, "CRL のアップロード"},
 	{audit.ActionBroughtRefreshCRL, "CRL の取り直し"},
 	{audit.ActionRadsecRetry, "反映のやり直しの要求"},
+	{audit.ActionRadsecDNSCheck, "DNS のレコードの確かめ"},
 	{audit.ActionEdgeOrphanDelete, "エッジにしかないテナントの削除"},
 	{audit.ActionLoopDeclare, "エッジへの宣言の送信"},
 	{audit.ActionLoopApplyStart, "エッジの反映の開始"},
