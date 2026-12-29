@@ -284,6 +284,30 @@ func TestCheckerAfterRestart(t *testing.T) {
 	}
 }
 
+// TestCheckerOneTimestamp は、1 回の周回で確かめた名前の時刻が全部同じであることを確かめる
+// （名前ごとに時刻を取ると、登録待ちの終わりが名前ごとにずれ、同じときに足した名前の警告が 2 回の周回に分かれる）。
+func TestCheckerOneTimestamp(t *testing.T) {
+	e := newEnv()
+	e.store.tenants = []db.RadsecOverview{tenant(10, "acme", db.Placement{ID: 1, EdgeID: "edge-01", Slot: "primary"}, db.Placement{ID: 2, EdgeID: "edge-02", Slot: "secondary"})}
+	// 時計は読むたびに 40 ミリ秒進む。
+	tick := e.now
+	e.c = New(Options{Log: slog.New(slog.NewTextHandler(e.log, nil)), DB: e.store, Status: fakeStatus{domain}, Resolver: e.res, Concurrency: 1,
+		Now: func() time.Time { tick = tick.Add(40 * time.Millisecond); return tick }})
+	e.run(t)
+	var first time.Time
+	for _, c := range e.store.checks {
+		if first.IsZero() {
+			first = c.CheckedAt
+		}
+		if !c.CheckedAt.Equal(first) || !c.CreatedAt.Equal(first) {
+			t.Errorf("%s: checked %v, created %v, want %v", c.Name, c.CheckedAt, c.CreatedAt, first)
+		}
+	}
+	if len(e.store.checks) != 4 {
+		t.Fatalf("checks = %d", len(e.store.checks))
+	}
+}
+
 func TestCheckerSkips(t *testing.T) {
 	// ドメインが読めなければ確かめず、DB も変えない。
 	e := newEnv()

@@ -242,6 +242,9 @@ func (c *Checker) Run(ctx context.Context) (Result, error) {
 // lookup は名前を引く（同時に Concurrency 件まで）。結果は targets と同じ順。
 func (c *Checker) lookup(ctx context.Context, domain string, targets []Target) []db.DNSCheck {
 	c.opts.Resolver.Prepare(ctx, domain)
+	// 確かめた時刻は周回で 1 つにする（名前ごとに取ると、登録待ちの 30 分が名前ごとに数十ミリ秒ずれ、
+	// 同じ周回で足した名前が 2 回の周回に分かれて未登録に変わる）。
+	at := c.opts.Now()
 	checks := make([]db.DNSCheck, len(targets))
 	sem := make(chan struct{}, c.opts.Concurrency)
 	var wg sync.WaitGroup
@@ -255,7 +258,7 @@ func (c *Checker) lookup(ctx context.Context, domain string, targets []Target) [
 			addrs, err := c.opts.Resolver.LookupIP(lctx, t.Name)
 			cancel()
 			state, detail := Judge(t, addrs, err)
-			checks[i] = db.DNSCheck{Name: t.Name, Kind: t.Kind, State: state, Detail: detail, CheckedAt: c.opts.Now()}
+			checks[i] = db.DNSCheck{Name: t.Name, Kind: t.Kind, State: state, Detail: detail, CheckedAt: at}
 		}()
 	}
 	wg.Wait()
