@@ -206,6 +206,8 @@ type subscriberPerm struct {
 	// External は回線の外部の番号を設定できるか。
 	External                                                                                                    bool
 	State, Terminate, Reinstate, Delete, VecgenEdit, SourceEdit, PolicyEdit, Move, VecgenNew, RadiusNew, Detail bool
+	// CUIEdit は CUI の返し方（回転・固定の値）を変えられるか。
+	CUIEdit bool
 }
 
 type subscriberData struct {
@@ -229,6 +231,10 @@ type subscriberData struct {
 	Errors         fieldErrors
 	// Form は vecgen 側の変更の入力（誤りのとき入力を残す）。
 	Form vecgenEditForm
+	// CUI は radius 側の CUI の設定（radius 側を読めなかった・CUI を返さない版の aka-radius なら nil）。
+	// CUIForm は CUI の編集の入力（誤りのとき入力を残す）。
+	CUI     *cuiView
+	CUIForm cuiForm
 }
 
 // vecgenEditForm は vecgen 側の変更の入力。
@@ -266,7 +272,8 @@ func (h *Handler) loadSubscriber(r *http.Request, e db.Entry) subscriberData {
 			Reinstate: allowed(authz.SubscriberReinstate),
 			Delete:    allowed(authz.SubscriberDelete), VecgenEdit: allowed(authz.VecgenUpdate), SourceEdit: allowed(authz.SourceUpdate),
 			PolicyEdit: allowed(authz.PolicyUpdate), Move: allowed(authz.TenantMove), VecgenNew: allowed(authz.VecgenRegister),
-			RadiusNew: allowed(authz.RadiusRegister), Detail: allowed(authz.SubscriberDetailView), External: allowed(authz.ExternalIDUpdate)}}
+			RadiusNew: allowed(authz.RadiusRegister), Detail: allowed(authz.SubscriberDetailView), External: allowed(authz.ExternalIDUpdate),
+			CUIEdit: allowed(authz.CUIUpdate)}}
 	t, err := h.tenants(r)
 	if err != nil {
 		h.log.Error("tenants", "error", err)
@@ -291,6 +298,7 @@ func (h *Handler) loadSubscriber(r *http.Request, e db.Entry) subscriberData {
 		switch {
 		case err == nil:
 			d.Radius = &rs
+			d.CUI = h.loadCUI(ctx, e, rs)
 		case provisioner.CauseOf(err) == provisioner.CauseUserNotFound:
 		default:
 			h.log.Warn("get radius subscriber", "imsi", e.IMSI, "error", err)
@@ -715,7 +723,7 @@ func (h *Handler) sourceUpdate(w http.ResponseWriter, r *http.Request) {
 // ---- 所属のテナントの付け替え（W8） ----
 
 // tenantMove は所属のテナントを付け替える（システム管理者だけ）。radius 側があれば、ルールのテナントを新しいテナントに
-// 書き換えてから台帳を書く（F4）。
+// 書き換えてから台帳を書く（F4）。CUI が固定なら、同じ変更で回転に戻す（CG7。固定の値は前のテナントで決めた値）。
 func (h *Handler) tenantMove(w http.ResponseWriter, r *http.Request) {
 	e, ok := h.opStart(w, r, authz.TenantMove)
 	if !ok {
@@ -735,6 +743,8 @@ func (h *Handler) tenantMove(w http.ResponseWriter, r *http.Request) {
 	}
 	key := formIdemKey(r, "idem")
 	from := e.TenantID
+	// cuiWas は、回転に戻した固定の CUI（戻していなければ nil）。
+	var cuiWas *provisioner.CUI
 	o, err := h.runLedger(r, e.IMSI, ledger.Step{
 		Check: func(cur db.Entry, exists bool) string {
 			switch {
@@ -759,15 +769,25 @@ func (h *Handler) tenantMove(w http.ResponseWriter, r *http.Request) {
 			for i := range rules {
 				rules[i].TenantID = to
 			}
-			_, err = h.pv.UpdateRadiusSubscriber(ctx, cur.IMSI, provisioner.RadiusSubscriberUpdate{Rules: rules}, key)
+			u := provisioner.RadiusSubscriberUpdate{Rules: rules, CUI: cuiResetForMove(rs.CUI)}
+			if u.CUI != nil {
+				cuiWas = &rs.CUI
+			}
+			_, err = h.pv.UpdateRadiusSubscriber(ctx, cur.IMSI, u, key)
 			return err
 		},
 		Change: func(db.Entry, bool) db.Change { return db.Change{Kind: db.ChangeMove, TenantID: to} },
 	})
-	msg, failed := h.sideResult(r, db.SideRadius, o, err, "ルールのテナントの書き換え", "所属を「"+t.Name(to)+"」に付け替えました。")
+	done := "所属を「" + t.Name(to) + "」に付け替えました。"
+	detail := map[string]any{"tenant": map[string]any{"from": from, "to": to}}
+	if cuiWas != nil {
+		done += "CUI は固定（" + cuiWas.Value + "）から回転に戻しました。"
+		detail["cui"] = map[string]any{"from": cuiAudit(cuiWas.Mode, cuiWas.Value), "to": cuiAudit(provisioner.CUIRotate, "")}
+	}
+	msg, failed := h.sideResult(r, db.SideRadius, o, err, "ルールのテナントの書き換え", done)
 	if !failed || o.Unknown {
-		h.recordMove(r, auditTenantMove, e.IMSI, from, to, map[string]any{"tenant": map[string]any{"from": from, "to": to},
-			"result": resultWord(o, err)})
+		detail["result"] = resultWord(o, err)
+		h.recordMove(r, auditTenantMove, e.IMSI, from, to, detail)
 	}
 	h.renderOpResult(w, r, e.IMSI, []string{msg}, failed, keepKey(o, err), key)
 }

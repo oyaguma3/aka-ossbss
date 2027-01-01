@@ -94,6 +94,7 @@ func TestSubscriberScopeMatrix(t *testing.T) {
 			{"POST", p + "/delete", form("side", "radius"), "cd"},
 			{"POST", p + "/vecgen", form("amf", "9000", "sqn", "000000000020", "sqn_type", "inc32"), "d"},
 			{"POST", p + "/source", form("source", "vecgen-2"), "cd"},
+			{"POST", p + "/cui", form("mode", "fixed", "value", "user-01@example.net", "idem", testKey), "bcd"},
 			{"POST", p + "/tenant", form("tenant", "20"), "d"},
 			{"GET", p + "/policy", nil, "bcd"},
 			{"POST", p + "/policy/edit", form("op", "add"), "bcd"},
@@ -530,7 +531,7 @@ func TestTenantMove(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "所属を「テナントB」に付け替えました。") {
 		t.Fatalf("move = %d %s", w.Code, w.Body)
 	}
-	if r := e.pv.lastRadiusUpdate.Rules; len(r) != 1 || r[0].TenantID != 20 || r[0].NASID != "ap-01" {
+	if r := e.pv.lastRadiusUpdate.Rules; len(r) != 1 || r[0].TenantID != 20 || r[0].NASID != "ap-01" || e.pv.lastRadiusUpdate.CUI != nil {
 		t.Errorf("rules = %+v", r)
 	}
 	if en, _ := e.db.entry(imsiOwn); en.TenantID != 20 {

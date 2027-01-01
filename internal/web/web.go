@@ -174,6 +174,7 @@ type Provisioner interface {
 	UpdateRadiusSubscriber(ctx context.Context, imsi string, u provisioner.RadiusSubscriberUpdate, idempotencyKey string) (provisioner.RadiusSubscriber, error)
 	RadiusSources(ctx context.Context) ([]provisioner.Source, error)
 	Sessions(ctx context.Context, p provisioner.SessionParams) (provisioner.SessionList, error)
+	LookupCUI(ctx context.Context, cui, operatorName string) (provisioner.CUILookup, error)
 	SetState(ctx context.Context, d provisioner.Downstream, imsi string, ch provisioner.StateChange, idempotencyKey string) (string, error)
 	Reinstate(ctx context.Context, d provisioner.Downstream, imsi, reason, idempotencyKey string) (string, error)
 	DeleteSubscriber(ctx context.Context, d provisioner.Downstream, imsi, idempotencyKey string) error
@@ -377,6 +378,7 @@ func (h *Handler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /subscribers/{imsi}/delete", h.subscriberDelete)
 	mux.HandleFunc("POST /subscribers/{imsi}/vecgen", h.vecgenUpdate)
 	mux.HandleFunc("POST /subscribers/{imsi}/source", h.sourceUpdate)
+	mux.HandleFunc("POST /subscribers/{imsi}/cui", h.cuiUpdate)
 	mux.HandleFunc("POST /subscribers/{imsi}/tenant", h.tenantMove)
 	mux.HandleFunc("POST /subscribers/{imsi}/external", h.subscriberExternal)
 	mux.HandleFunc("GET /subscribers/{imsi}/policy", h.policy)

@@ -110,9 +110,9 @@
         </select>
         <button type="button" class="btn btn-outline" command="show-modal" commandfor="dialog-move">付け替える</button>
       </form>
-      <p class="text-sm text-base-content/60">radius 側があれば、ルールのテナントも新しいテナントに書き換えます（刻印のテナントと一致しないと認証されないため）。</p>
+      <p class="text-sm text-base-content/60">radius 側があれば、ルールのテナントも新しいテナントに書き換えます（刻印のテナントと一致しないと認証されないため）。CUI が固定なら、回転に戻します（固定の値は、付け替え先に引き継ぎません）。</p>
       {{template "confirm" (dict "ID" "dialog-move" "Title" "所属のテナントの付け替え" "Form" "move-form" "Label" "付け替える" "Class" "btn-primary"
-        "Message" "所属のテナントを付け替えます。radius 側のルールのテナントも書き換えます。よろしいですか？")}}
+        "Message" "所属のテナントを付け替えます。radius 側のルールのテナントも書き換え、CUI が固定なら回転に戻します。よろしいですか？")}}
     </div>
   </div>
   {{- end}}
@@ -149,9 +149,26 @@
         <tbody>
           <tr><th class="w-40">状態の変更</th><td>{{datetime .StateChangedAt}}</td></tr>
           <tr><th>取得先</th><td class="font-mono">{{.SourceID}}</td></tr>
+          {{- with $d.CUI}}
+          {{- /* 方式は色つきのバッジ、値は説明の文より大きい字で出す（識別子なので、狭い幅では折り返してよい）。 */}}
+          <tr><th>CUI</th><td>
+            {{- if .Fixed}}<span class="badge badge-primary badge-sm badge-outline">固定</span> <span class="font-mono text-base font-semibold break-all block mt-1">{{.Value}}</span>
+              {{- if .SameMany}}<span class="text-sm text-base-content/60">同じ値の加入者: 100 件以上</span>
+              {{- else if .Same}}<span class="text-sm text-base-content/60">同じ値の加入者: ほか {{.Same}} 件</span>{{end}}
+            {{- else}}<span class="badge badge-info badge-sm badge-outline">回転</span>
+              {{- if .Current}} <span class="font-mono text-base font-semibold break-all block mt-1">{{.Current}}</span>
+              <span class="text-sm text-base-content/60">今の値。{{datetime .CurrentUntil}} より後の最初の認証から、次の値に変わります。</span>
+              {{- else}} —{{if and $d.Staff .NoCurrent}}<br><span class="text-sm text-base-content/60">{{.NoCurrent}}</span>{{end}}{{end}}
+            {{- end}}
+          </td></tr>
+          {{- end}}
           <tr><th>登録</th><td>{{datetime .CreatedAt}}</td></tr>
         </tbody>
       </table>
+      {{- if $d.CUI}}
+      <p class="text-sm text-base-content/60">CUI は、AP と Accounting に渡す、利用者を見分けるための ID（Chargeable-User-Identity）です。返すかどうかは、AP とサーバーの設定によります。</p>
+      {{- if and $d.Perm.CUIEdit (ne .State "terminated")}}{{template "cui-edit" $d}}{{end}}
+      {{- end}}
       <h3 class="font-semibold">認可ポリシーのルール</h3>
       <div class="overflow-x-auto">
         <table class="table table-xs">
@@ -215,6 +232,30 @@
     {{- end}}
   </div>
 </div>
+{{- end}}
+
+{{/* cui-edit は CUI の返し方の変更（テナント管理者・運用担当・システム管理者。引数は subscriberData）。radius 側のカードの中に置く。
+     誤りのときは入力（.CUIForm）を残す。 */}}
+{{define "cui-edit" -}}
+{{$mode := .CUI.Mode}}{{$value := .CUI.Value -}}
+{{if .CUIForm.Set}}{{$mode = .CUIForm.Mode}}{{$value = .CUIForm.Value}}{{end -}}
+<form id="cui-form" hx-post="/subscribers/{{.Entry.IMSI}}/cui" hx-target="#subscriber" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+  <input type="hidden" name="idem" value="{{.Key}}-cui">
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">CUI の方式</legend>
+    <select name="mode" class="select select-sm w-64{{if .Errors.cuiMode}} select-error{{end}}">
+      <option value="rotate"{{if eq $mode "rotate"}} selected{{end}}>回転（一定の期間ごとに変わる値）</option>
+      <option value="fixed"{{if eq $mode "fixed"}} selected{{end}}>固定（決めた値）</option>
+    </select>
+  </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">固定の値（固定のときだけ）</legend>
+    <input name="value" value="{{$value}}" maxlength="64" spellcheck="false" class="input input-sm w-64 font-mono{{if .Errors.cuiValue}} input-error{{end}}" placeholder="例 user-0001@example.net">
+  </fieldset>
+  <button type="submit" class="btn btn-sm btn-outline mb-1">CUI を保存する</button>
+</form>
+{{template "field-error" .Errors.cuiMode}}{{template "field-error" .Errors.cuiValue}}
+<p class="label">固定の値は、1〜64 文字の英数字と . _ - @ です。AP と Accounting の記録に流れるので、秘密の値を入れないでください。次の認証から使い、接続は切れません。</p>
 {{- end}}
 
 {{/* state-button は状態の変更のボタン（引数は dict で D、Side、State、Label、Class。Confirm があれば確認ダイアログを出す）。 */}}

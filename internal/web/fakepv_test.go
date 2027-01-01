@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json/jsontext"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,13 @@ type fakePV struct {
 	serial      int
 	// edgeTenants は EdgeTenants が返すもの。
 	edgeTenants []provisioner.EdgeTenantSummary
+	// cuiRotating は、回転の CUI の値から戻る加入者（LookupCUI が返す）。cuiNoKeys は、aka-radius の管理API が CUI の鍵を
+	// 読んでいないこと。cuiTotal は、固定の値の逆引きの total に足す数（上限を超えた場面）。cuiLookups は LookupCUI の呼び出しの記録
+	// （「値 Operator-Name」）。
+	cuiRotating map[string]provisioner.CUILookupItem
+	cuiNoKeys   bool
+	cuiTotal    int64
+	cuiLookups  []string
 }
 
 func newFakePV() *fakePV {
@@ -76,7 +84,50 @@ func (f *fakePV) addRadius(imsi, state string, tenant int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.radius[imsi] = provisioner.RadiusSubscriber{IMSI: imsi, State: state, SourceID: "vecgen",
-		Rules: []provisioner.Rule{{TenantID: tenant, NASID: "ap-01", SSIDs: []string{"corp"}, VLANID: 10}}}
+		Rules: []provisioner.Rule{{TenantID: tenant, NASID: "ap-01", SSIDs: []string{"corp"}, VLANID: 10}},
+		CUI:   provisioner.CUI{Mode: provisioner.CUIRotate, Current: "~rotating-now-" + imsi[6:], CurrentUntil: time.Date(2027, 1, 1, 15, 0, 0, 0, time.UTC)}}
+}
+
+// setCUI は下流の加入者の CUI を固定の値（value が空なら、今の値を返さない回転）にする（試験の準備）。
+func (f *fakePV) setCUI(imsi, value string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.radius[imsi]
+	s.CUI = provisioner.CUI{Mode: provisioner.CUIRotate}
+	if value != "" {
+		s.CUI = provisioner.CUI{Mode: provisioner.CUIFixed, Value: value}
+	}
+	f.radius[imsi] = s
+}
+
+// LookupCUI は CUI の値から加入者を引く（aka-radius と同じく、テナントでは絞らない）。固定の値は、今その値を持つ加入者を
+// IMSI の順に返す。回転の値は cuiRotating から引く。
+func (f *fakePV) LookupCUI(_ context.Context, cui, operatorName string) (provisioner.CUILookup, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cuiLookups = append(f.cuiLookups, strings.TrimSpace(cui+" "+operatorName))
+	if err := f.errs["radius.cui.lookup"]; err != nil {
+		return provisioner.CUILookup{}, err
+	}
+	if strings.HasPrefix(cui, "~") {
+		l := provisioner.CUILookup{Kind: provisioner.CUIRotate, KeysLoaded: !f.cuiNoKeys, Items: []provisioner.CUILookupItem{}}
+		if it, ok := f.cuiRotating[cui]; ok && !f.cuiNoKeys {
+			// 範囲は、Operator-Name を指定しない要求のものとして確かめる（指定すると合わない）。
+			if operatorName != "" {
+				it.ScopeMatched, it.TenantID = false, 0
+			}
+			l.Items, l.Total = []provisioner.CUILookupItem{it}, 1
+		}
+		return l, nil
+	}
+	l := provisioner.CUILookup{Kind: provisioner.CUIFixed, Items: []provisioner.CUILookupItem{}}
+	for _, imsi := range slices.Sorted(maps.Keys(f.radius)) {
+		if c := f.radius[imsi].CUI; c.Mode == provisioner.CUIFixed && c.Value == cui {
+			l.Items = append(l.Items, provisioner.CUILookupItem{IMSI: imsi})
+		}
+	}
+	l.Total = int64(len(l.Items)) + f.cuiTotal
+	return l, nil
 }
 
 // record は書き込みを記録し、その口の誤りを返す（applyErrs のときは、反映してから誤りを返すよう呼び出し側で扱う）。
@@ -257,8 +308,11 @@ func (f *fakePV) UpdateRadiusSubscriber(ctx context.Context, imsi string, u prov
 	if u.Rules != nil {
 		v.Rules = u.Rules
 	}
+	if u.CUI != nil {
+		v.CUI = provisioner.CUI{Mode: u.CUI.Mode, Value: u.CUI.Value}
+	}
 	f.radius[imsi] = v
-	return v, nil
+	return v, f.applyErrs["radius.update"]
 }
 
 func (f *fakePV) RadiusSources(context.Context) ([]provisioner.Source, error) {
