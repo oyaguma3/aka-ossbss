@@ -9,7 +9,7 @@ import (
 // TestListScroll は、一覧の表の横スクロールのバー（static/tablescroll.js）が、本物のブラウザーで、画面の CSP
 // （default-src 'self'）のもとで動くことを確かめる（画面仕様 §1.8）。表がはみ出したらバーが出て画面の下の端に貼り付き、
 // バーと表の横の位置が互いに連動し、先頭の列は左に残る。あわせて、ダッシュボードの数字の箱がはみ出さないことと、
-// 入力欄の横のボタンが入力欄とそろうことと、絞り込みの日時の欄をブラウザーが受けることを見る。
+// 入力欄の横のボタンが入力欄とそろうこと（加入者の一覧の「CUI から探す」の欄を含む）と、絞り込みの日時の欄をブラウザーが受けることを見る。
 func TestListScroll(t *testing.T) {
 	ops, cust := targets(t)
 	root := startChrome(t)
@@ -43,6 +43,12 @@ func TestListScroll(t *testing.T) {
 	// 入力欄の下の説明の文は、段落として流れる（画面仕様 §1.1）。daisyUI の label のまま（横に並べる箱・折り返さない）だと、
 	// 文の途中に <code> があるときに「文・要素・文」の 3 つの箱に割れ、長い文は箱からはみ出す。
 	admin.waitEval("the hint under a field flows as a paragraph", `(() => { const p = document.querySelector('form[hx-post="/tenants"] p.label');
+		if (!p) return "no hint"; const cs = getComputedStyle(p); return cs.display + " " + cs.whiteSpace; })()`, "block normal")
+
+	// 加入者の一覧の「CUI から探す」の欄（v1.6.0 の CG9・CG12。下流がないので、探す操作はしない）。
+	admin.do("open the subscribers", open(ops+"/subscribers"), visible(`#cui-lookup form`))
+	admin.waitEval("the CUI lookup button is aligned", fmt.Sprintf(alignedInRow, `#cui-lookup form`), "ok")
+	admin.waitEval("the hint of the CUI lookup flows as a paragraph", `(() => { const p = document.querySelector('#cui-lookup p.label');
 		if (!p) return "no hint"; const cs = getComputedStyle(p); return cs.display + " " + cs.whiteSpace; })()`, "block normal")
 
 	// 絞り込みの日時の欄（type="datetime-local"）は、URL の値（分まで・秒まで）をブラウザーが受けて入力欄に戻す（画面仕様 §1.9）。

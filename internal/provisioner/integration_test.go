@@ -154,6 +154,41 @@ func TestIntegrationLifecycle(t *testing.T) {
 		t.Errorf("update radius = %+v, %v", r, err)
 	}
 
+	// CUI（aka-radius の管理API 2.2.0）。登録した加入者は回転。固定の値にし、その値から加入者を引き、回転に戻す。
+	// CUI だけの変更は、ルールと取得先を変えない。
+	const cuiValue = "contract.user-01@example.net"
+	if r.CUI.Mode != provisioner.CUIRotate || r.CUI.Value != "" {
+		t.Errorf("cui of a new subscriber = %+v", r.CUI)
+	}
+	r, err = c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{CUI: &provisioner.CUIUpdate{Mode: provisioner.CUIFixed, Value: cuiValue}}, key("rcui-fixed"))
+	if err != nil || r.CUI != (provisioner.CUI{Mode: provisioner.CUIFixed, Value: cuiValue}) || len(r.Rules) != 2 || r.SourceID != source {
+		t.Errorf("cui fixed = %+v, %v", r, err)
+	}
+	if rb, err := c.RadiusBatchGet(ctx, []string{imsi}); err != nil || len(rb.Items) != 1 || rb.Items[0].CUI.Value != cuiValue {
+		t.Errorf("radius batch with cui = %+v, %v", rb, err)
+	}
+	if l, err := c.LookupCUI(ctx, cuiValue, ""); err != nil || l.Kind != provisioner.CUIFixed || l.Total != 1 || len(l.Items) != 1 || l.Items[0].IMSI != imsi {
+		t.Errorf("lookup fixed = %+v, %v", l, err)
+	}
+	if l, err := c.LookupCUI(ctx, "contract.nobody@example.net", ""); err != nil || l.Kind != provisioner.CUIFixed || l.Total != 0 || len(l.Items) != 0 {
+		t.Errorf("lookup fixed (no hit) = %+v, %v", l, err)
+	}
+	// 回転の値の形（でたらめな値なので、鍵があっても当たらない。契約の試験の aka-radius は CUI の鍵を読んでいない）。
+	if l, err := c.LookupCUI(ctx, "~AAAAAAAAAAAAAAAAAAAAAA", "1example.net"); err != nil || l.Kind != provisioner.CUIRotate || len(l.Items) != 0 {
+		t.Errorf("lookup rotate = %+v, %v", l, err)
+	}
+	_, err = c.LookupCUI(ctx, "bad value", "")
+	wantCause(t, "lookup bad value", err, 400, provisioner.CauseInvalidQueryParam)
+	_, err = c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{CUI: &provisioner.CUIUpdate{Mode: provisioner.CUIFixed}}, key("rcui-bad"))
+	wantCause(t, "cui fixed without a value", err, 400, provisioner.CauseOptionalIEIncorrect)
+	r, err = c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{CUI: &provisioner.CUIUpdate{Mode: provisioner.CUIRotate}}, key("rcui-rotate"))
+	if err != nil || r.CUI.Mode != provisioner.CUIRotate || r.CUI.Value != "" || len(r.Rules) != 2 {
+		t.Errorf("cui rotate = %+v, %v", r, err)
+	}
+	if l, err := c.LookupCUI(ctx, cuiValue, ""); err != nil || l.Total != 0 {
+		t.Errorf("lookup after rotate = %+v, %v", l, err)
+	}
+
 	// 状態: Active は削除できない。止める・解約・戻す。
 	err = c.DeleteSubscriber(ctx, provisioner.Vecgen, imsi, key("vd-active"))
 	wantCause(t, "delete active", err, 409, provisioner.CauseSubscriberActive)
