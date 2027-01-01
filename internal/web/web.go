@@ -370,6 +370,9 @@ func (h *Handler) register(mux *http.ServeMux) {
 	// 加入者（設計概要 §7・§8。段階 3-1 の W4〜W8）。
 	mux.HandleFunc("GET /subscribers", h.subscribers)
 	mux.HandleFunc("GET /subscribers/new", h.subscriberNew)
+	// CUI から探す（v1.6.0 の CG9。値を URL に載せないよう POST で受ける）。
+	mux.HandleFunc("GET /subscribers/cui", h.cuiLookupPage)
+	mux.HandleFunc("POST /subscribers/cui", h.cuiLookup)
 	mux.HandleFunc("POST /subscribers/new/vecgen", h.vecgenCreate)
 	mux.HandleFunc("POST /subscribers/new/radius", h.radiusCreate)
 	mux.HandleFunc("GET /subscribers/{imsi}", h.subscriber)

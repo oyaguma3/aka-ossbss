@@ -324,3 +324,64 @@
   <div><button type="button" class="btn btn-sm btn-outline" name="op" value="add" hx-post="{{$.RulesURL}}" hx-target="#job-rules" hx-swap="outerHTML" hx-encoding="application/x-www-form-urlencoded" hx-params="op,nas_id,ssids,vlan_id,session_timeout">ルールを追加</button></div>
 </div>
 {{- end}}
+
+{{/* cui-lookup は「CUI から探す」の欄と結果（引数は cuiLookupData）。加入者の一覧の上に置き、結果は htmx でこの部分を差し替えて出す
+     （値を URL に載せないよう POST で送る。v1.6.0 の CG9・CG10）。 */}}
+{{define "cui-lookup" -}}
+<div id="cui-lookup" class="mb-4">
+  <form method="post" action="/subscribers/cui" hx-post="/subscribers/cui" hx-target="#cui-lookup" hx-swap="outerHTML" autocomplete="off" class="flex flex-wrap items-end gap-2">
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">CUI から探す</legend>
+      <input name="cui" value="{{.CUI}}" required maxlength="64" spellcheck="false" class="input w-72 font-mono{{if .Errors.cui}} input-error{{end}}" placeholder="AP や Accounting の記録にある値">
+    </fieldset>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">Operator-Name（任意）</legend>
+      <input name="operator" value="{{.OperatorName}}" maxlength="253" spellcheck="false" class="input w-56 font-mono{{if .Errors.operator}} input-error{{end}}" placeholder="AP が送っていれば">
+    </fieldset>
+    <button type="submit" class="btn btn-outline mb-1">CUI から探す</button>
+  </form>
+  {{template "field-error" .Errors.cui}}{{template "field-error" .Errors.operator}}
+  <p class="label">CUI は、AP と Accounting に渡す、利用者を見分けるための ID（Chargeable-User-Identity）です。記録にある値から、加入者を探します（探した値は監査ログに残ります）。</p>
+  {{- with .Error}}<div role="alert" class="alert alert-error mt-2"><span>{{.}}</span></div>{{end}}
+  {{- if .Done}}
+  <div class="card bg-base-100 shadow mt-2" id="cui-result">
+    <div class="card-body">
+      <h2 class="card-title">「<span class="font-mono break-all">{{.CUI}}</span>」の結果</h2>
+      {{- if .NoKeys}}
+      <div role="status" class="alert alert-warning"><span>{{if .Staff}}aka-radius の管理API が CUI の鍵を読んでいないので、回転の値は調べられません（運用ガイドの CUI の章）。{{else}}この値は、今は調べられません。しばらくしてからもう一度探してください。続く場合は運用担当に連絡してください。{{end}}</span></div>
+      {{- else if not .Rows}}
+      <p>見つかりません。{{if .Rotating}}値と Operator-Name（AP が送っていた場合）を確かめてください。{{end}}</p>
+      {{- else}}
+      <div class="overflow-x-auto">
+        <table class="table table-sm">
+          <thead><tr><th>IMSI</th>{{if .Staff}}<th>テナント</th>{{end}}{{if .Rotating}}<th>この値を返していた期間</th><th>範囲</th>{{end}}<th></th></tr></thead>
+          <tbody>
+            {{- range .Rows}}
+            <tr>
+              <td class="font-mono whitespace-nowrap">{{if .Known}}<a class="link" href="/subscribers/{{.IMSI}}">{{.IMSI}}</a>{{else}}{{.IMSI}}{{end}}</td>
+              {{- if $.Staff}}<td>{{if .Known}}{{$.Tenants.Name .TenantID}}{{else}}-{{end}}</td>{{end}}
+              {{- if $.Rotating}}
+              <td class="whitespace-nowrap">{{datetime .PeriodStart}} 〜 {{datetime .PeriodEnd}}</td>
+              <td>{{if .ScopeMatched}}確かめました{{else}}<span class="badge badge-warning badge-sm">確かめられません</span>{{end}}</td>
+              {{- end}}
+              <td class="whitespace-nowrap">{{if .Deleted}}<span class="badge badge-ghost badge-sm">削除済み</span>{{end}}{{if not .Known}} <span class="badge badge-warning badge-sm badge-outline">台帳にない</span>{{end}}</td>
+            </tr>
+            {{- end}}
+          </tbody>
+        </table>
+      </div>
+      {{- if .Rotating}}
+      {{- range .Rows}}{{if not .ScopeMatched}}
+      <div role="status" class="alert alert-warning"><span>この値の範囲（テナントと Operator-Name の組）を確かめられませんでした。指定した Operator-Name が、この値を返したときのものと違う（AP が送っていたのに指定していない、送っていないのに指定した、など）か、加入者のルールのテナントが変わったか、加入者がもういません。IMSI と期間は、値から戻した正しいものです。</span></div>
+      {{- end}}{{end}}
+      {{- end}}
+      {{- end}}
+      {{- if and (not .NoKeys) (not .Rotating)}}
+      {{- if .Many}}<p class="text-sm text-base-content/60">この値を持つ加入者が多いので、IMSI の順に先頭の {{.Max}} 件だけを調べました。</p>{{end}}
+      <p class="text-sm text-base-content/60">固定の値では、今その値を持つ加入者を出します。{{if .CanAudit}}前に付けていた値と、削除した加入者の値は、監査ログ（操作「CUI の変更」）で探してください。{{end}}</p>
+      {{- end}}
+    </div>
+  </div>
+  {{- end}}
+</div>
+{{- end}}

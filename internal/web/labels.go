@@ -96,6 +96,7 @@ var auditActions = []struct{ Action, Label string }{
 	{auditSourceUpdate, "取得先の変更"},
 	{auditPolicyUpdate, "認可ポリシーの変更"},
 	{auditCUIUpdate, "CUI の変更"},
+	{auditCUILookup, "CUI から探す"},
 	{auditStateChange, "状態の変更"},
 	{auditReinstate, "解約からの戻し"},
 	{auditSubscriberDelete, "物理削除"},

@@ -69,6 +69,8 @@ type subscriberListData struct {
 	// FetchError は、下流を読めず一部の列を出せなかったときの文。
 	FetchError string
 	Error      string
+	// Lookup は「CUI から探す」の欄（CG9。結果は htmx でこの欄の下に出す）。
+	Lookup cuiLookupData
 }
 
 // readListQuery は一覧の絞り込みを読み、DB の絞り込みにする。値が正しくなければ文を返す。
@@ -95,7 +97,7 @@ var filterStates = []string{db.StateActive, db.StateInactive, db.StateTerminated
 func (h *Handler) subscribers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d := subscriberListData{Staff: isStaff(r), CanVecgenNew: can(r, authz.VecgenRegister), CanRadiusNew: can(r, authz.RadiusRegister),
-		BulkURL: tenantBulkURL(r), States: filterStates}
+		BulkURL: tenantBulkURL(r), States: filterStates, Lookup: newCUILookup(r)}
 	after, before := q.Get("after"), q.Get("before")
 	t, err := h.tenants(r)
 	if err != nil {
