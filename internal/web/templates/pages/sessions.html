@@ -43,7 +43,7 @@
     <thead>
       <tr>
         <th class="col-pin">開始</th><th>IMSI</th>{{if .Staff}}<th>テナント</th>{{end}}<th>NAS</th><th>端末</th>
-        <th>時間</th><th>通信量（入力 / 出力）</th><th>期限</th><th>Acct-Session-Id</th>
+        <th>時間</th><th>通信量（入力 / 出力）</th><th>期限</th><th>CUI</th><th>Acct-Session-Id</th>
       </tr>
     </thead>
     <tbody>
@@ -57,10 +57,12 @@
         <td class="whitespace-nowrap">{{.Seconds}} 秒</td>
         <td class="whitespace-nowrap"><span title="{{.InOctets}} octets">{{octets .InOctets}}</span> / <span title="{{.OutOctets}} octets">{{octets .OutOctets}}</span></td>
         <td class="whitespace-nowrap">{{datetime .ExpiresAt}}</td>
+        <td class="font-mono text-sm"><span class="block max-w-52 truncate" title="{{.CUI}}">{{or .CUI "-"}}</span>
+          {{- with .OperatorName}}<span class="block max-w-52 truncate text-base-content/60" title="Operator-Name: {{.}}">{{.}}</span>{{end}}</td>
         <td class="font-mono text-sm whitespace-nowrap">{{or .AcctSessionID "-"}}</td>
       </tr>
       {{- else}}
-      <tr><td colspan="{{if .Staff}}9{{else}}8{{end}}" class="text-base-content/60">
+      <tr><td colspan="{{if .Staff}}10{{else}}9{{end}}" class="text-base-content/60">
         {{- if .ScanLimited}}ここまでに読んだ中には、開始の条件に合うセッションはありません。{{else if .Time.Set}}開始の条件に合うセッションはありません。{{else}}セッションはありません。{{end -}}
       </td></tr>
       {{- end}}
@@ -73,6 +75,7 @@
   {{if .Staff}}セッションは aka-radius が Access-Accept で作り、{{else}}セッションは認証の成功（Access-Accept）で作られ、{{end}}Accounting-Stop か期限（Accounting を受けるたびに 24 時間に延びます）で消えます。
   期限の早い順に出します。テナントは接続を受けたときの刻印のテナントです。ここではセッションを切断できません。
   「開始」で絞ると、期限の早い順に読み進めながら、開始の日時が範囲に入るものだけを出します（並びは期限の早い順のままです）。
+  CUI は、認証の成功のときに AP に返した、利用者を見分けるための ID（Chargeable-User-Identity）です（返していなければ「-」）。下の段は、AP が送ってきた Operator-Name です（あるときだけ）。
 </p>
 {{- end}}
 {{- end}}

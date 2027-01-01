@@ -63,7 +63,7 @@
         {{- if .Staff}}<th>テナント</th>{{end}}
         <th>vecgen 側</th>
         {{- if .Staff}}<th>AMF</th><th>SQN</th>{{end}}
-        <th>radius 側</th><th>取得先</th><th>ルール</th><th></th>
+        <th>radius 側</th><th>取得先</th><th>ルール</th><th>CUI</th><th></th>
       </tr>
     </thead>
     <tbody>
@@ -78,6 +78,7 @@
         <td>{{template "state-badge" .RadiusState}}{{if .RadiusMissing}} <span class="badge badge-warning badge-sm">下流にない</span>{{end}}</td>
         <td class="font-mono">{{or .RadiusSourceID "-"}}</td>
         <td>{{with .Radius}}{{len .Rules}} 件{{else}}-{{end}}</td>
+        <td>{{with .Radius}}{{if eq .CUI.Mode "fixed"}}<span class="font-mono block max-w-56 truncate" title="{{.CUI.Value}}">{{.CUI.Value}}</span>{{else if eq .CUI.Mode "rotate"}}回転{{else}}-{{end}}{{else}}-{{end}}</td>
         <td class="whitespace-nowrap">
           {{- if .Deleted}}<span class="badge badge-ghost badge-sm">削除済み</span>{{end}}
           {{- if .CheckNeeded}} <span class="badge badge-info badge-sm" title="下流の応答を受け取れなかった操作があります。5 分ごとに自動で再確認します">結果未確定</span>{{end}}
@@ -85,7 +86,7 @@
         </td>
       </tr>
       {{- else}}
-      <tr><td colspan="{{if .Staff}}9{{else}}6{{end}}" class="text-base-content/60">該当する加入者はありません。</td></tr>
+      <tr><td colspan="{{if .Staff}}10{{else}}7{{end}}" class="text-base-content/60">該当する加入者はありません。</td></tr>
       {{- end}}
     </tbody>
   </table>
@@ -93,7 +94,7 @@
 
 {{template "pager" .Pager}}
 <p class="text-sm text-base-content/60 mt-4">
-  一覧と件数は台帳（{{if .Staff}}aka-ossbss が下流の成功のたびに書く写し{{else}}登録と変更が成功するたびに書く写し{{end}}）から出し、{{if .Staff}}AMF・SQN と{{end}}ルールの件数はそのページの分だけを下流から読みます。
+  一覧と件数は台帳（{{if .Staff}}aka-ossbss が下流の成功のたびに書く写し{{else}}登録と変更が成功するたびに書く写し{{end}}）から出し、{{if .Staff}}AMF・SQN と{{end}}ルールの件数と CUI（固定ならその値、回転なら「回転」）はそのページの分だけを下流から読みます。
   「下流にない」は、台帳にあるのに下流で見つからなかったものです（毎日の突き合わせで台帳を直します）。
 </p>
 {{- end}}

@@ -276,6 +276,42 @@ func TestTenantMoveResetsCUI(t *testing.T) {
 	}
 }
 
+// 加入者の一覧とセッションの一覧の CUI の列（CG8）。一覧の列は、もう行っている一括取得の値から出す。
+func TestCUIColumns(t *testing.T) {
+	e := cuiEnv()
+	e.pv.setCUI(imsiOwn, cuiShared)
+	for _, email := range []string{"a@example.com", "c@example.com"} {
+		before := e.pv.batchCalls
+		body := get(e.handler(t, email), "/subscribers").Body.String()
+		mustContain(t, body, "<th>CUI</th>", `title="`+cuiShared+`"`, "<td>回転</td>", "回転なら「回転」")
+		// テナントの利用者は radius 側の一括取得だけ、運用担当は両側（今までと同じ回数）。逆引きは呼ばない。
+		if got, want := e.pv.batchCalls-before, map[string]int{"a": 1, "c": 2}[email[:1]]; got != want || len(e.pv.cuiLookups) != 0 {
+			t.Errorf("%s: batch calls = %d, want %d (lookups %v)", email, got, want, e.pv.cuiLookups)
+		}
+	}
+	// radius 側にない加入者と、CUI を返さない版の aka-radius は「-」。
+	rs := e.pv.radius[imsiOwn2]
+	rs.CUI = provisioner.CUI{}
+	e.pv.radius[imsiOwn2] = rs
+	body := get(e.handler(t, "a@example.com"), "/subscribers").Body.String()
+	if n := strings.Count(body, "<td>-</td>"); n < 3 {
+		t.Errorf("dashes = %d", n)
+	}
+
+	e.pv.sessions = []provisioner.Session{
+		{ID: "s1", IMSI: imsiOwn, TenantID: 10, NASIdentifier: "ap-01", CUI: cuiRotOwn, OperatorName: "1example.net"},
+		{ID: "s2", IMSI: imsiOwn, TenantID: 10, NASIdentifier: "ap-02"},
+	}
+	for _, email := range []string{"a@example.com", "c@example.com"} {
+		body := get(e.handler(t, email), "/sessions?imsi="+imsiOwn).Body.String()
+		mustContain(t, body, "<th>CUI</th>", ">"+cuiRotOwn+"</span>", `title="Operator-Name: 1example.net">1example.net</span>`, `title="">-</span>`,
+			"利用者を見分けるための ID（Chargeable-User-Identity）")
+	}
+	// セッションがないときの行は、列の数に合わせる。
+	mustContain(t, get(e.handler(t, "a@example.com"), "/sessions?imsi="+imsiOwn2).Body.String(), `<td colspan="9"`)
+	mustContain(t, get(e.handler(t, "c@example.com"), "/sessions?imsi="+imsiOwn2).Body.String(), `<td colspan="10"`)
+}
+
 // 監査ログの操作の名前（CG5）。テナント管理者の絞り込みの選択肢にも出す。
 func TestCUIAuditLabels(t *testing.T) {
 	if actionLabel(auditCUIUpdate) != "CUI の変更" || !knownAction(tenantAuditActions, auditCUIUpdate) {
