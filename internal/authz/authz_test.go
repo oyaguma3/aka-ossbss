@@ -46,6 +46,8 @@ var table = map[Op]string{
 	TenantBulkChange:      "xtoo",
 	TenantBulkTerminate:   "xxxo",
 	TenantJobView:         "xtoo",
+	CUIUpdate:             "xtoo",
+	CUILookup:             "ttoo",
 }
 
 func TestAllowedMatrix(t *testing.T) {

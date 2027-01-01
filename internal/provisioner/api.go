@@ -258,13 +258,41 @@ type Rule struct {
 	SessionTimeout int `json:"sessionTimeout,omitzero"`
 }
 
-// RadiusSubscriber は aka-radius の加入者（状態・取得先・認可ポリシーのルール）。
+// CUI の返し方（aka-radius の管理API 2.2.0 の cui.mode）。
+const (
+	// CUIRotate は、一定の期間ごとに変わる値を返す（既定）。
+	CUIRotate = "rotate"
+	// CUIFixed は、決めた値をそのまま返す。
+	CUIFixed = "fixed"
+)
+
+// CUI は加入者の Chargeable-User-Identity（CUI。RFC 4372）の返し方（aka-radius §8.7）。Access-Accept に付けるかどうかは
+// aka-radius の auth の設定で決まり、ここからは分からない。管理API 2.2.0 より前の aka-radius は返さない（Mode が空）。
+type CUI struct {
+	// Mode は rotate か fixed。
+	Mode string `json:"mode"`
+	// Value は固定の値（fixed のときだけ）。
+	Value string `json:"value,omitempty"`
+	// Current は回転の今の値（Operator-Name のない要求に返す値）、CurrentUntil はその値が変わる時刻。aka-radius の管理API が
+	// CUI の鍵を読んでいて、加入者のルールのテナントが 1 つに決まるときだけ返る。
+	Current      string    `json:"current,omitempty"`
+	CurrentUntil time.Time `json:"currentUntil,omitzero"`
+}
+
+// CUIUpdate は CUI の返し方の変更（{"mode":"rotate"} か {"mode":"fixed","value":"…"}）。
+type CUIUpdate struct {
+	Mode  string `json:"mode"`
+	Value string `json:"value,omitempty"`
+}
+
+// RadiusSubscriber は aka-radius の加入者（状態・取得先・認可ポリシーのルール・CUI の返し方）。
 type RadiusSubscriber struct {
 	IMSI           string    `json:"imsi"`
 	State          string    `json:"state"`
 	StateChangedAt time.Time `json:"stateChangedAt"`
 	SourceID       string    `json:"sourceId"`
 	Rules          []Rule    `json:"rules"`
+	CUI            CUI       `json:"cui,omitzero"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`
 }
@@ -281,6 +309,8 @@ type RadiusSubscriberCreate struct {
 type RadiusSubscriberUpdate struct {
 	SourceID string `json:"sourceId,omitempty"`
 	Rules    []Rule `json:"rules,omitempty"`
+	// CUI は nil なら送らない（CUI だけの変更では、aka-radius は高速再認証の文脈を消さない）。
+	CUI *CUIUpdate `json:"cui,omitzero"`
 }
 
 // RadiusBatch は aka-radius の一括取得の結果（要求の順）。
@@ -323,6 +353,9 @@ type Session struct {
 	InOctets         int64     `json:"inOctets"`
 	OutOctets        int64     `json:"outOctets"`
 	ExpiresAt        time.Time `json:"expiresAt"`
+	// CUI は Access-Accept で返した CUI、OperatorName は Access-Request の Operator-Name（どちらも、なければ空）。
+	CUI          string `json:"cui,omitempty"`
+	OperatorName string `json:"operatorName,omitempty"`
 }
 
 // SessionParams はセッションの一覧の条件。TenantID か IMSIs のどちらか一方を指定する。
@@ -402,6 +435,44 @@ func (c *Client) Sessions(ctx context.Context, p SessionParams) (SessionList, er
 	setString(q, "cursor", p.Cursor)
 	setInt(q, "limit", int64(p.Limit))
 	return c.call[SessionList](ctx, request{method: http.MethodGet, path: []string{"radius", "sessions"}, query: q})
+}
+
+// CUILookupItem は CUI の値に当たった加入者。期間・範囲・加入者の有無は、回転の値のときだけ入る。
+type CUILookupItem struct {
+	IMSI string `json:"imsi"`
+	// PeriodStart 以上 PeriodEnd より前が、その値を返していた期間。
+	PeriodStart time.Time `json:"periodStart,omitzero"`
+	PeriodEnd   time.Time `json:"periodEnd,omitzero"`
+	// TenantID は、範囲を確かめられたとき（ScopeMatched）の範囲のテナント。
+	TenantID int64 `json:"tenantId,omitzero"`
+	// ScopeMatched は、範囲（テナントと Operator-Name の組）を確かめられたか。false でも IMSI と期間は正しい。
+	ScopeMatched bool `json:"scopeMatched,omitzero"`
+	// SubscriberFound は、その IMSI の加入者が aka-radius に今いるか。
+	SubscriberFound bool `json:"subscriberFound,omitzero"`
+}
+
+// CUILookup は CUI の値から加入者を引いた結果。テナントでは絞られていない（呼び出し側が台帳で確かめる）。
+type CUILookup struct {
+	// Kind は値の種類（rotate か fixed。形で見分ける）。
+	Kind string `json:"kind"`
+	// KeysLoaded は、回転の値を戻す鍵を aka-radius の管理API が読んでいるか（回転の値のときだけ。false なら Items は空）。
+	KeysLoaded bool `json:"keysLoaded,omitzero"`
+	// Items は当たった加入者（回転の値は 0 件か 1 件。固定の値は IMSI の順に MaxCUILookupItems 件まで）。
+	Items []CUILookupItem `json:"items"`
+	// Total は当たった加入者の数（固定の値で上限を超えるときは Items より多い）。
+	Total int64 `json:"total"`
+}
+
+// MaxCUILookupItems は、固定の値の逆引きで 1 回に返る加入者の数の上限（aka-radius の上限）。
+const MaxCUILookupItems = 100
+
+// LookupCUI は、Access-Accept で返した CUI の値から加入者を引く。回転の値は aka-radius が鍵で戻し、固定の値は今その値を
+// 持つ加入者を返す。operatorName は、その値を受け取った相手の Operator-Name（なければ空）。当たらなければ Items は空
+// （誤りではない）。どちらの形でもない値は 400（INVALID_QUERY_PARAM）。
+func (c *Client) LookupCUI(ctx context.Context, cui, operatorName string) (CUILookup, error) {
+	q := url.Values{"cui": {cui}}
+	setString(q, "operatorName", operatorName)
+	return c.call[CUILookup](ctx, request{method: http.MethodGet, path: []string{"radius", "cui", "lookup"}, query: q})
 }
 
 // UsageRecord は 1 日の利用の集計の 1 行（課金レコード §5.2）。TenantID は刻印のテナント（なければ 0）。

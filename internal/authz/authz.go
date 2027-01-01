@@ -105,7 +105,12 @@ const (
 	TenantBulkChange                    // テナント全員の状態（使用中・停止中）と認可ポリシーの一括変更、その元に戻す（TB2）
 	TenantBulkTerminate                 // テナント全員の解約と、その元に戻す（TB14・TB15）
 	TenantJobView                       // テナント単位のジョブの閲覧（テナントの管理者は自分のテナントのもの）
+	CUIUpdate                           // CUI（Chargeable-User-Identity）の返し方の変更（回転・固定。CG4）
+	CUILookup                           // CUI の値から加入者を探す（A・B は自分のテナントの加入者だけ。CG9）
 )
+
+// lastOp は最後の操作（Ops が操作を並べる上端）。操作を足したら、ここも改める。
+const lastOp = CUILookup
 
 // rule は 1 つの操作の権限。
 type rule struct {
@@ -156,12 +161,14 @@ var rules = map[Op]rule{
 	TenantBulkChange:      {"テナント全員の状態と認可ポリシーの一括変更", []Role{TenantAdmin, Operator, SystemAdmin}, true},
 	TenantBulkTerminate:   {"テナント全員の解約", []Role{SystemAdmin}, true},
 	TenantJobView:         {"テナント単位の一括変更のジョブの閲覧", []Role{TenantAdmin, Operator, SystemAdmin}, true},
+	CUIUpdate:             {"CUI（利用者を見分ける ID）の方式と値の変更", []Role{TenantAdmin, Operator, SystemAdmin}, true},
+	CUILookup:             {"CUI から加入者を探す", all, true},
 }
 
 // Ops は操作の一覧（画面の要約の順）。
 func Ops() []Op {
 	out := make([]Op, 0, len(rules))
-	for op := SubscriberView; op <= TenantJobView; op++ {
+	for op := SubscriberView; op <= lastOp; op++ {
 		out = append(out, op)
 	}
 	return out

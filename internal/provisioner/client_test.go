@@ -141,6 +141,25 @@ func TestRequests(t *testing.T) {
 			_, err := c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{SourceID: "other"}, key)
 			return err
 		}, "PATCH", "/admin/v2/radius/subscribers/" + imsi, "", key, "application/merge-patch+json", `{"sourceId":"other"}`},
+		{"radius update cui fixed", func() error {
+			_, err := c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{
+				CUI: &provisioner.CUIUpdate{Mode: provisioner.CUIFixed, Value: "user-01@example.net"}}, key)
+			return err
+		}, "PATCH", "/admin/v2/radius/subscribers/" + imsi, "", key, "application/merge-patch+json", `{"cui":{"mode":"fixed","value":"user-01@example.net"}}`},
+		{"radius update cui rotate", func() error {
+			_, err := c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{CUI: &provisioner.CUIUpdate{Mode: provisioner.CUIRotate}}, key)
+			return err
+		}, "PATCH", "/admin/v2/radius/subscribers/" + imsi, "", key, "application/merge-patch+json", `{"cui":{"mode":"rotate"}}`},
+		{"radius update rules and cui", func() error {
+			_, err := c.UpdateRadiusSubscriber(ctx, imsi, provisioner.RadiusSubscriberUpdate{
+				Rules: []provisioner.Rule{{TenantID: 20, NASID: "*", SSIDs: []string{"*"}}}, CUI: &provisioner.CUIUpdate{Mode: provisioner.CUIRotate}}, key)
+			return err
+		}, "PATCH", "/admin/v2/radius/subscribers/" + imsi, "", key, "application/merge-patch+json",
+			`{"rules":[{"tenantId":20,"nasId":"*","ssids":["*"]}],"cui":{"mode":"rotate"}}`},
+		{"cui lookup fixed", func() error { _, err := c.LookupCUI(ctx, "user-01@example.net", ""); return err },
+			"GET", "/admin/v2/radius/cui/lookup", "cui=user-01%40example.net", "", "", ""},
+		{"cui lookup rotate", func() error { _, err := c.LookupCUI(ctx, "~AbCdEfGhIjKlMnOpQrSt_-", "1example.net"); return err },
+			"GET", "/admin/v2/radius/cui/lookup", "cui=~AbCdEfGhIjKlMnOpQrSt_-&operatorName=1example.net", "", "", ""},
 		{"radius sources", func() error { _, err := c.RadiusSources(ctx); return err }, "GET", "/admin/v2/radius/sources", "", "", "", ""},
 		{"sessions by tenant", func() error {
 			_, err := c.Sessions(ctx, provisioner.SessionParams{TenantID: 42, Limit: 100})
@@ -176,6 +195,53 @@ func TestRequests(t *testing.T) {
 				t.Errorf("operator = %q, trace = %q", got.operator, got.traceID)
 			}
 		})
+	}
+}
+
+// CUI（Chargeable-User-Identity）の項目の読み取り（aka-radius の管理API 2.2.0）。CUI を返さない版の応答も読める。
+func TestCUIResponses(t *testing.T) {
+	c, rec := newClient(t)
+	ctx := t.Context()
+	until := time.Date(2027, 1, 1, 15, 0, 0, 0, time.UTC)
+
+	rec.body = `{"imsi":"001010000000001","state":"active","sourceId":"vecgen","rules":[],
+		"cui":{"mode":"rotate","current":"~AbCdEfGhIjKlMnOpQrStUv","currentUntil":"2027-01-01T15:00:00Z"}}`
+	s, err := c.RadiusSubscriber(ctx, "001010000000001")
+	if err != nil || s.CUI != (provisioner.CUI{Mode: provisioner.CUIRotate, Current: "~AbCdEfGhIjKlMnOpQrStUv", CurrentUntil: until}) {
+		t.Errorf("rotate = %+v, %v", s.CUI, err)
+	}
+	rec.body = `{"items":[{"imsi":"001010000000001","state":"active","cui":{"mode":"fixed","value":"user-01@example.net"}},
+		{"imsi":"001010000000002","state":"active"}],"notFound":[]}`
+	b, err := c.RadiusBatchGet(ctx, []string{"001010000000001", "001010000000002"})
+	if err != nil || len(b.Items) != 2 || b.Items[0].CUI != (provisioner.CUI{Mode: provisioner.CUIFixed, Value: "user-01@example.net"}) ||
+		b.Items[1].CUI != (provisioner.CUI{}) {
+		t.Errorf("batch = %+v, %v", b, err)
+	}
+
+	rec.body = `{"kind":"rotate","keysLoaded":true,"total":1,"items":[{"imsi":"001010000000001","periodStart":"2026-12-31T15:00:00Z",
+		"periodEnd":"2027-01-01T15:00:00Z","tenantId":42,"scopeMatched":true,"subscriberFound":true}]}`
+	l, err := c.LookupCUI(ctx, "~AbCdEfGhIjKlMnOpQrStUv", "")
+	want := provisioner.CUILookupItem{IMSI: "001010000000001", PeriodStart: until.Add(-24 * time.Hour), PeriodEnd: until, TenantID: 42,
+		ScopeMatched: true, SubscriberFound: true}
+	if err != nil || l.Kind != provisioner.CUIRotate || !l.KeysLoaded || l.Total != 1 || len(l.Items) != 1 || l.Items[0] != want {
+		t.Errorf("lookup rotate = %+v, %v", l, err)
+	}
+	rec.body = `{"kind":"fixed","total":150,"items":[{"imsi":"001010000000001"},{"imsi":"001010000000002"}]}`
+	l, err = c.LookupCUI(ctx, "user-01@example.net", "")
+	if err != nil || l.Kind != provisioner.CUIFixed || l.KeysLoaded || l.Total != 150 || len(l.Items) != 2 || l.Items[1].IMSI != "001010000000002" {
+		t.Errorf("lookup fixed = %+v, %v", l, err)
+	}
+	rec.body = `{"kind":"rotate","keysLoaded":false,"total":0,"items":[]}`
+	if l, err = c.LookupCUI(ctx, "~AbCdEfGhIjKlMnOpQrStUv", ""); err != nil || l.KeysLoaded || len(l.Items) != 0 {
+		t.Errorf("lookup without keys = %+v, %v", l, err)
+	}
+
+	rec.body = `{"items":[{"id":"s1","imsi":"001010000000001","tenantId":42,"cui":"~AbCdEfGhIjKlMnOpQrStUv","operatorName":"1example.net"},
+		{"id":"s2","imsi":"001010000000001","tenantId":42}]}`
+	ss, err := c.Sessions(ctx, provisioner.SessionParams{TenantID: 42})
+	if err != nil || len(ss.Items) != 2 || ss.Items[0].CUI != "~AbCdEfGhIjKlMnOpQrStUv" || ss.Items[0].OperatorName != "1example.net" ||
+		ss.Items[1].CUI != "" || ss.Items[1].OperatorName != "" {
+		t.Errorf("sessions = %+v, %v", ss, err)
 	}
 }
 
